@@ -1,0 +1,15 @@
+#cloud-config
+# cloud-init de la CONSTRUCTION seulement (rien à voir avec celui de
+# l'instanciation, voir exemples/) : ouvre à Packer un accès SSH par mot de
+# passe, tiré au hasard à chaque construction.  La VM n'est joignable que
+# par la redirection de port locale de QEMU.  90-nettoyage.sh verrouille le
+# mot de passe et efface l'état de cloud-init avant l'extinction.
+ssh_pwauth: true
+chpasswd:
+  expire: false
+  users:
+    - name: ${utilisateur}
+      password: ${mot_de_passe}
+      type: text
+package_update: false
+package_upgrade: false
