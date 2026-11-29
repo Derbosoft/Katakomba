@@ -1,0 +1,83 @@
+#cloud-config
+# Example: a server whose whole traffic goes out through Tor then the VPN,
+# still reachable over SSH on its real address.
+# Image: katakomba-<version>-<distro>-serveur.
+#
+# cloud-init only DROPS files into /etc/katakomba-amorcage/; the image then
+# applies them by itself (katakomba-amorcage.service, after cloud-init),
+# starts Katakomba and erases the directory.  Replace every <…> with your
+# values and remove the blocks you do not need.  This file holds secrets:
+# keep it out of any repository.
+
+hostname: katakomba-1
+
+# Default user of the image (debian or ubuntu), passwordless sudo: the only
+# way in.  No password is set.
+ssh_authorized_keys:
+  - <ssh-ed25519 AAAA… you@desk>
+
+write_files:
+  # ── Provider 1 (highest priority): Proton VPN over WireGuard. ───────────
+  # One .conf per server, as downloaded from account.protonvpn.com.
+  # The 10- prefix sets the order; the provider will be named "proton".
+  - path: /etc/katakomba-amorcage/fournisseurs/10-proton/nl-free-1.conf
+    permissions: '0600'
+    content: |
+      [Interface]
+      PrivateKey = <private key from the file>
+      Address = 10.2.0.2/32
+      DNS = 10.2.0.1
+
+      [Peer]
+      PublicKey = <server public key>
+      AllowedIPs = 0.0.0.0/0, ::/0
+      Endpoint = <server IP address>:51820
+
+  # ── Provider 2 (fallback): Mullvad, WireGuard managed by account number.
+  # No file: Katakomba registers its own key, through Tor.
+  - path: /etc/katakomba-amorcage/fournisseurs/20-mullvad/gere
+    permissions: '0600'
+    content: |
+      mullvad
+  - path: /etc/katakomba-amorcage/fournisseurs/20-mullvad/numeros
+    permissions: '0600'
+    content: |
+      <Mullvad account number, 16 digits>
+  - path: /etc/katakomba-amorcage/fournisseurs/20-mullvad/pays
+    permissions: '0600'
+    content: |
+      NL,DE,SE
+
+  # ── Provider 3 (last resort): OpenVPN.  The .ovpn as supplied; it is
+  # adapted on import as in the GUI (TCP, side files inlined).  A long file is
+  # safer encoded: encoding: b64 and content: $(base64 -w0 file.ovpn) — which
+  # is what ../../fabriquer-user-data.sh does.
+  - path: /etc/katakomba-amorcage/fournisseurs/30-ivpn/ivpn-nl.ovpn
+    permissions: '0600'
+    content: |
+      <content of the provider's .ovpn file>
+  - path: /etc/katakomba-amorcage/fournisseurs/30-ivpn/identifiants
+    permissions: '0600'
+    content: |
+      <OpenVPN username>
+      <OpenVPN password>
+
+  # ── Settings (katakomba set), applied in one go. ────────────────────────
+  - path: /etc/katakomba-amorcage/reglages
+    permissions: '0600'
+    content: |
+      kill-switch on
+      block-ipv6 on
+      transports wireguard,openvpn
+
+  # ── Tunnel exclusions: the management network stays direct. ────────────
+  - path: /etc/katakomba-amorcage/exclusions
+    permissions: '0600'
+    content: |
+      192.168.1.0/24
+
+  # ── System: state readable from the host over vsock (optional). ─────────
+  - path: /etc/katakomba-amorcage/systeme
+    permissions: '0600'
+    content: |
+      vsock on

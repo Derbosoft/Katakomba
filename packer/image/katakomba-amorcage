@@ -1,0 +1,190 @@
+#!/usr/bin/env bash
+# katakomba-amorcage — configure Katakomba au premier démarrage d'une instance,
+# à partir des fichiers que cloud-init (ou tout autre moyen) a déposés dans
+# /etc/katakomba-amorcage/ :
+#
+#   /etc/katakomba-amorcage/
+#   ├── fournisseurs/              un dossier par fournisseur, dans l'ordre de
+#   │   ├── 10-proton/             priorité (le préfixe numérique est retiré
+#   │   │   └── *.conf             du nom : « proton »)
+#   │   ├── 20-ivpn/
+#   │   │   ├── ivpn.ovpn          (ou .zip) un seul par fournisseur
+#   │   │   ├── identifiants       identifiant puis mot de passe, une ligne
+#   │   │   │                      chacun, tels quels (pas de commentaire) ;
+#   │   │   │                      d'autres paires = d'autres comptes
+#   │   │   └── *.conf             WireGuard en plus (facultatif)
+#   │   └── 30-mullvad/
+#   │       ├── gere               « mullvad » ou « ivpn » : WireGuard géré
+#   │       ├── numeros            numéros de compte, un par ligne
+#   │       └── pays               facultatif : NL,DE,SE | europe | all
+#   ├── reglages                   « réglage valeur » par ligne (katakomba reglage)
+#   ├── exclusions                 une adresse, un réseau ou un domaine par ligne
+#   └── systeme                    « blocage-permanent on », « vsock on [PORT] »…
+#
+# Tout passe par la commande katakomba : mêmes contrôles et même adaptation
+# des fichiers que l'interface.  Identifiants et numéros ne sont jamais
+# passés en argument (ils seraient visibles dans la liste des processus),
+# seulement sur l'entrée standard.
+#
+# Chaque élément appliqué est effacé aussitôt : une erreur arrête l'amorçage,
+# laisse en place ce qui reste à faire, et un nouveau lancement reprend là
+# (sudo katakomba-amorcage, après correction).  Le service katakomba est
+# (re)démarré une fois tout appliqué, puis le répertoire est supprimé.
+#
+# Lancé par katakomba-amorcage.service à chaque démarrage, s'il y a quelque
+# chose à faire : déposer de nouveaux fichiers plus tard fonctionne aussi.
+set -euo pipefail
+umask 077
+
+REP="${1:-/etc/katakomba-amorcage}"
+KK=(katakomba)
+
+dire()   { echo "katakomba-amorcage : $*"; }
+echec()  { echo "katakomba-amorcage : ERREUR : $*" >&2; exit 1; }
+
+# Efface un fichier ou un dossier de secrets.  shred n'est qu'un effort sur
+# un système de fichiers journalisé ou un disque copy-on-write : l'essentiel
+# est que rien ne reste lisible dans l'arborescence.
+effacer() {
+    find "$1" -type f -exec shred -u {} + 2>/dev/null || true
+    rm -rf -- "$1"
+}
+
+# Lignes utiles d'un fichier de réglages : sans commentaire ni ligne vide,
+# espaces de bord retirés.
+lignes() {
+    sed -e 's/[[:space:]]*#.*$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$1" \
+        | grep -v '^$' || true
+}
+
+# Lignes d'un fichier de secrets (identifiants, numéros) : prises telles
+# quelles, un mot de passe peut contenir « # » ou des espaces.  Seuls le
+# retour chariot d'un fichier venu de Windows et les lignes vides sont retirés.
+lignes_brutes() {
+    sed -e 's/\r$//' "$1" | grep -v '^$' || true
+}
+
+[ "$(id -u)" = 0 ] || echec "à lancer en root."
+if [ ! -e "$REP" ]; then
+    dire "rien à faire ($REP absent)."
+    exit 0
+fi
+[ -d "$REP" ] && [ ! -L "$REP" ] || echec "$REP doit être un répertoire (pas un lien)."
+[ "$(stat -c %u "$REP")" = 0 ] || echec "$REP doit appartenir à root."
+command -v katakomba >/dev/null || echec "commande katakomba introuvable."
+
+# Secrets : lisibles par root seul, quels que soient les droits du dépôt.
+chown -R root:root "$REP"
+chmod -R go-rwx "$REP"
+
+# ── Fournisseurs ────────────────────────────────────────────────────────────
+ajouter_fournisseur() {
+    local dossier="$1" base nom
+    base="$(basename "$dossier")"
+    if [[ "$base" =~ ^[0-9]+-(.+)$ ]]; then nom="${BASH_REMATCH[1]}"; else nom="$base"; fi
+    dire "fournisseur « $nom » ($dossier)"
+
+    local ovpn=() confs=() f
+    for f in "$dossier"/*.ovpn "$dossier"/*.zip; do [ -f "$f" ] && ovpn+=("$f"); done
+    for f in "$dossier"/*.conf; do [ -f "$f" ] && confs+=("$f"); done
+    [ ${#ovpn[@]} -le 1 ] || echec "$nom : un seul .ovpn ou .zip par fournisseur."
+
+    local cree=0
+    if [ ${#ovpn[@]} = 1 ]; then
+        [ -f "$dossier/identifiants" ] || echec "$nom : fichier identifiants manquant pour ${ovpn[0]##*/}."
+        local ids=()
+        mapfile -t ids < <(lignes_brutes "$dossier/identifiants")
+        [ ${#ids[@]} -ge 2 ] && [ $(( ${#ids[@]} % 2 )) = 0 ] \
+            || echec "$nom : identifiants : identifiant puis mot de passe, par paires."
+        printf '%s\n%s\n' "${ids[0]}" "${ids[1]}" \
+            | "${KK[@]}" fournisseur ajouter "${ovpn[0]}" --name "$nom" --stdin
+        local i
+        for (( i = 2; i < ${#ids[@]}; i += 2 )); do
+            printf '%s\n%s\n' "${ids[i]}" "${ids[i+1]}" \
+                | "${KK[@]}" compte ajouter "$nom" --stdin
+        done
+        cree=1
+        if [ ${#confs[@]} -gt 0 ]; then
+            "${KK[@]}" compte ajouter "$nom" "${confs[@]}"
+        fi
+    elif [ ${#confs[@]} -gt 0 ]; then
+        "${KK[@]}" fournisseur ajouter "${confs[@]}" --name "$nom"
+        cree=1
+    fi
+
+    if [ -f "$dossier/gere" ]; then
+        local service
+        service="$(lignes "$dossier/gere" | head -n 1)"
+        case "$service" in
+            mullvad|ivpn) ;;
+            *) echec "$nom : gere : « mullvad » ou « ivpn » attendu." ;;
+        esac
+        if [ "$cree" = 1 ]; then
+            # IVPN avec ses identifiants OpenVPN : les mêmes comptes servent
+            # au WireGuard géré.
+            "${KK[@]}" fournisseur wg-auto "$nom" on
+        else
+            [ -f "$dossier/numeros" ] || echec "$nom : fichier numeros manquant."
+            lignes_brutes "$dossier/numeros" \
+                | "${KK[@]}" fournisseur managed "$service" --name "$nom" --stdin
+            cree=1
+        fi
+        if [ -f "$dossier/pays" ]; then
+            "${KK[@]}" fournisseur wg-auto "$nom" countries "$(lignes "$dossier/pays" | head -n 1)"
+        fi
+    fi
+
+    [ "$cree" = 1 ] || echec "$nom : ni .ovpn, ni .conf, ni fichier gere."
+    effacer "$dossier"
+}
+
+if [ -d "$REP/fournisseurs" ]; then
+    for dossier in "$REP"/fournisseurs/*/; do
+        [ -d "$dossier" ] || continue
+        ajouter_fournisseur "${dossier%/}"
+    done
+    rmdir "$REP/fournisseurs"
+fi
+
+# ── Réglages : une seule commande, validés ensemble (lan-subnet et
+#    lan-gateway, par exemple, ne se changent que l'un avec l'autre). ───────
+if [ -f "$REP/reglages" ]; then
+    args=()
+    while read -r cle valeur; do
+        [ -n "$valeur" ] || echec "reglages : « $cle » sans valeur."
+        args+=("$cle" "$valeur")
+    done < <(lignes "$REP/reglages")
+    if [ ${#args[@]} -gt 0 ]; then
+        dire "réglages : ${args[*]}"
+        "${KK[@]}" reglage "${args[@]}"
+    fi
+    effacer "$REP/reglages"
+fi
+
+if [ -f "$REP/exclusions" ]; then
+    while read -r exclusion; do
+        dire "exclusion : $exclusion"
+        "${KK[@]}" exclusion ajouter "$exclusion"
+    done < <(lignes "$REP/exclusions")
+    effacer "$REP/exclusions"
+fi
+
+# ── Réglages système : liste fermée de commandes. ───────────────────────────
+if [ -f "$REP/systeme" ]; then
+    while read -r -a commande; do
+        case "${commande[0]}" in
+            blocage-permanent|vsock) ;;
+            *) echec "systeme : « ${commande[0]} » non admis (blocage-permanent, vsock)." ;;
+        esac
+        dire "système : ${commande[*]}"
+        "${KK[@]}" "${commande[@]}"
+    done < <(lignes "$REP/systeme")
+    effacer "$REP/systeme"
+fi
+
+reste="$(find "$REP" -mindepth 1 -print -quit)"
+[ -z "$reste" ] || echec "fichier non reconnu, laissé en place : $reste"
+rmdir "$REP"
+
+dire "configuration appliquée, démarrage du service."
+systemctl restart katakomba.service

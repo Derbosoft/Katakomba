@@ -1,0 +1,20 @@
+# Filet : cloud-init ne crée les clés d'hôte SSH qu'au PREMIER démarrage d'une
+# instance (l'image n'en contient pas).  Si elles se perdent — VM coupée net
+# juste après, écritures pas encore sur le disque — sshd refuserait de
+# démarrer pour toujours : plus aucun accès.  Cette unité en recrée alors,
+# avant sshd.  Elle ne fait rien tant qu'il reste une clé.
+[Unit]
+Description=Katakomba : clés d'hôte SSH recréées si elles manquent
+ConditionPathExistsGlob=!/etc/ssh/ssh_host_*_key
+# Après cloud-init, qui pose les clés d'une instance neuve.
+After=cloud-init-local.service cloud-init.service cloud-init-network.service
+# Pas ssh.socket : il démarre avant basic.target, après lequel vient cette
+# unité (cycle).  Activé par le socket, ssh.service démarre plus tard.
+Before=ssh.service sshd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/ssh-keygen -A
+
+[Install]
+WantedBy=multi-user.target

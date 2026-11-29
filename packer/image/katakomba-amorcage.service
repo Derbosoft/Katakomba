@@ -1,0 +1,23 @@
+# Applique la configuration déposée dans /etc/katakomba-amorcage/ (par
+# cloud-init write_files au premier démarrage), puis démarre Katakomba.
+# Voir /usr/local/sbin/katakomba-amorcage.
+[Unit]
+Description=Katakomba : configuration initiale depuis /etc/katakomba-amorcage
+ConditionPathExists=/etc/katakomba-amorcage
+# Après cloud-init : ses write_files sont posés, et rien de ce qu'il doit
+# télécharger ne se heurte au blocage hors tunnel.
+After=cloud-final.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/katakomba-amorcage
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+# cloud-init.target, pas multi-user.target : une unité voulue par une cible
+# démarre avant elle, et cloud-final démarre APRÈS multi-user.target — le
+# cycle ferait sauter l'amorçage.  cloud-init.target démarre après
+# cloud-final : l'amorçage se place entre les deux.
+WantedBy=cloud-init.target

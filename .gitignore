@@ -23,3 +23,8 @@ providers/*/
 
 # Paquets construits (packaging/build-deb.sh)
 dist/
+
+# Images construites par Packer (packer/) et données d'instanciation
+packer/sortie/
+packer_cache/
+packer/instanciation/**/seed.iso

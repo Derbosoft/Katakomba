@@ -1,0 +1,44 @@
+#cloud-config
+# Example: a gateway.  The VM has a single job, sharing its tunnel on its
+# second NIC (lan0): the machines behind it have no other route to the
+# Internet.  Image: katakomba-<version>-<distro>-passerelle.
+# NICs: see network-config, next to this file.  This file holds secrets:
+# keep it out of any repository.
+
+hostname: katakomba-gw
+
+ssh_authorized_keys:
+  - <ssh-ed25519 AAAA… you@desk>
+
+write_files:
+  # One provider is enough; more can be added as for a server.
+  - path: /etc/katakomba-amorcage/fournisseurs/10-mullvad/gere
+    permissions: '0600'
+    content: |
+      mullvad
+  - path: /etc/katakomba-amorcage/fournisseurs/10-mullvad/numeros
+    permissions: '0600'
+    content: |
+      <Mullvad account number>
+
+  # LAN sharing: NIC, subnet and the gateway's address on that NIC, DHCP for
+  # the clients (dnsmasq is in the image).  Settings of one file are
+  # validated together, as the lan-subnet / lan-gateway pair requires.
+  - path: /etc/katakomba-amorcage/reglages
+    permissions: '0600'
+    content: |
+      lan-iface lan0
+      lan-subnet 10.0.0.0/24
+      lan-gateway 10.0.0.1
+      lan-dhcp on
+      lan-share on
+      kill-switch on
+
+  # Permanent block: from VM boot on, and even with the service stopped, no
+  # client gets out outside the tunnel.  State readable from the host over
+  # vsock.
+  - path: /etc/katakomba-amorcage/systeme
+    permissions: '0600'
+    content: |
+      blocage-permanent on
+      vsock on

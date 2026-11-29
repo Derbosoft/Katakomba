@@ -1,0 +1,22 @@
+# Two NICs, matched by MAC address (those given when creating the VM, see
+# packer/README.md) and renamed so as not to depend on PCI order:
+#   wan0: default route, Tor goes out there;
+#   lan0: towards the clients.  No DHCP, no address, no gateway: Katakomba
+#         sets lan-gateway (10.0.0.1) on it itself.
+network:
+  version: 2
+  ethernets:
+    wan0:
+      match:
+        macaddress: "52:54:00:00:4b:01"
+      set-name: wan0
+      dhcp4: true
+      dhcp6: false
+    lan0:
+      match:
+        macaddress: "52:54:00:00:4b:02"
+      set-name: lan0
+      dhcp4: false
+      dhcp6: false
+      accept-ra: false
+      link-local: []
