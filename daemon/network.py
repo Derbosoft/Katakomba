@@ -263,9 +263,21 @@ class NetworkMixin:
             # ouverte AVANT ces règles : sa prochaine réponse est marquée sans
             # attendre un paquet du client.  Les connexions venues du tunnel
             # visent l'adresse du tunnel : exclues.
+            #
+            # Seulement les vraies réponses (ESTABLISHED, SYN-ACK compris),
+            # jamais les paquets liés (v4.15.1) : une erreur ICMP que la
+            # machine émet pour un paquet qu'elle ROUTE (« fragmentation
+            # nécessaire » d'une VM ou d'un client du partage devant le
+            # tunnel WireGuard en MTU 1320, TTL expiré…) est rattachée à la
+            # connexion de ce client, en RELATED dans le sens « retour ».
+            # Marquée, cette connexion partait ensuite par la passerelle
+            # d'origine, où le blocage la rejetait.  Les erreurs ICMP propres
+            # aux connexions entrantes gardent la marque : elle est posée en
+            # PREROUTING, et « restaurer » la leur rend.
             "KATAKOMBA_RETOUR_OUT": [
                 ["-o", "lo", "-j", "RETURN"],
-                ["-m", "conntrack", "--ctdir", "REPLY", "!", "--ctorigdst", local, *poser],
+                ["-m", "conntrack", "--ctstate", "ESTABLISHED", "--ctdir", "REPLY",
+                 "!", "--ctorigdst", local, *poser],
                 restaurer,
             ],
         }

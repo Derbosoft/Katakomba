@@ -1,11 +1,11 @@
 <p align="center"><img src="assets/katakomba-banniere.png" alt="Katakomba — Svb terra liberi" width="720"></p>
 
-# Katakomba — v4.15.0
+# Katakomba — v4.15.1
 
 ![Python](https://img.shields.io/badge/Python-3.8+-blue?logo=python)
 ![Platform](https://img.shields.io/badge/Platform-Ubuntu%20%7C%20Debian-orange?logo=linux)
 [![License](https://img.shields.io/badge/License-GPL--3.0-blue)](LICENSE)
-![Version](https://img.shields.io/badge/Version-4.15.0-blue)
+![Version](https://img.shields.io/badge/Version-4.15.1-blue)
 [![Tests](https://github.com/Derbosoft/Katakomba/actions/workflows/tests.yml/badge.svg)](https://github.com/Derbosoft/Katakomba/actions/workflows/tests.yml)
 [![Download](https://img.shields.io/github/v/release/Derbosoft/Katakomba?label=Download%20.deb&logo=debian)](https://github.com/Derbosoft/Katakomba/releases/latest)
 ![Systemd](https://img.shields.io/badge/Systemd-service-lightgrey?logo=linux)
@@ -1010,6 +1010,7 @@ Without it, the reply to an incoming connection (SSH, web server…) would follo
 1. **Marks incoming connections** (`mangle` table, chains `KATAKOMBA_RETOUR` on `PREROUTING` and `KATAKOMBA_RETOUR_OUT` on `OUTPUT`, a single bit `0x1000000` of the connection mark):
    - a packet received in the "original" direction of a connection, addressed to the machine, means the peer opened it. Connections coming from the tunnel itself (a provider's port forwarding) are excluded: their replies must go back into it;
    - a packet sent in the "reply" direction marks the connection too, so an SSH session opened **before** the rules gets its very next reply right, without waiting for a packet from the client.
+     *(v4.15.1)* Only real replies (`--ctstate ESTABLISHED`), never related packets. When a virtual machine or a LAN sharing client routed through the machine sends a packet larger than the tunnel (WireGuard: MTU 1320) with DF set, the machine itself answers "fragmentation needed". The kernel attaches that ICMP to the client's connection, in the reply direction. It used to mark that connection, so the rest of the flow left through the original gateway, where the kill switch rejected it (TCP reset, UDP flow cut for as long as it lived). The ICMP errors of incoming connections keep the mark: it is set in `PREROUTING` and restored onto them. Reported by a user with libvirt VMs, with the mechanism and the fix; checked on a real kernel, with a control.
 2. **Routes marked packets** with two rules: first the main table **without its routes of length 0 and 1** (`suppress_prefixlength 1`: default route, `0/1`, `128/1`), so local networks, exclusions and Tor relays still apply; then table `19265`, which holds only the original default route.
 3. Sets `src_valid_mark` so that strict reverse-path filtering (`rp_filter=1`) does not drop the client's packets (restored when the tunnel goes down).
 

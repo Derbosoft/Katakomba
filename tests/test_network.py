@@ -561,8 +561,10 @@ class RetourEntrantTest(unittest.TestCase):
         # le correspondant.  Venue du tunnel : y répondre, donc exclue.
         self.assertEqual(avant[:2], ["-i lo -j RETURN", "-i tun-katakomba -j RETURN"])
         self.assertIn("--ctdir ORIGINAL -m addrtype --dst-type LOCAL -j CONNMARK", avant[2])
-        # Émis dans le sens « retour », sauf vers l'adresse du tunnel.
-        self.assertIn("--ctdir REPLY ! --ctorigdst 10.8.0.2 -j CONNMARK", sortie[1])
+        # Émis dans le sens « retour », sauf vers l'adresse du tunnel ; les
+        # vraies réponses seulement, pas les erreurs ICMP liées (v4.15.1).
+        self.assertIn("--ctstate ESTABLISHED --ctdir REPLY ! --ctorigdst 10.8.0.2 -j CONNMARK",
+                      sortie[1])
         for chaine in (avant, sortie):
             self.assertIn("-m connmark --mark 0x1000000/0x1000000 -j MARK", chaine[-1])
         self.assertTrue(r.ran("iptables -t mangle -I PREROUTING -j KATAKOMBA_RETOUR"))

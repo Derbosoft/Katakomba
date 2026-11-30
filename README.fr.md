@@ -1,11 +1,11 @@
 <p align="center"><img src="assets/katakomba-banniere.png" alt="Katakomba — Svb terra liberi" width="720"></p>
 
-# Katakomba — v4.15.0
+# Katakomba — v4.15.1
 
 ![Python](https://img.shields.io/badge/Python-3.8+-blue?logo=python)
 ![Platform](https://img.shields.io/badge/Platform-Ubuntu%20%7C%20Debian-orange?logo=linux)
 [![License](https://img.shields.io/badge/License-GPL--3.0-blue)](LICENSE)
-![Version](https://img.shields.io/badge/Version-4.15.0-blue)
+![Version](https://img.shields.io/badge/Version-4.15.1-blue)
 [![Tests](https://github.com/Derbosoft/Katakomba/actions/workflows/tests.yml/badge.svg)](https://github.com/Derbosoft/Katakomba/actions/workflows/tests.yml)
 [![Download](https://img.shields.io/github/v/release/Derbosoft/Katakomba?label=Download%20.deb&logo=debian)](https://github.com/Derbosoft/Katakomba/releases/latest)
 ![Systemd](https://img.shields.io/badge/Systemd-service-lightgrey?logo=linux)
@@ -1058,6 +1058,7 @@ Sans cela, la réponse à une connexion entrante (SSH, serveur web…) suivrait 
 1. **Marque les connexions entrantes** (table `mangle`, chaînes `KATAKOMBA_RETOUR` sur `PREROUTING` et `KATAKOMBA_RETOUR_OUT` sur `OUTPUT`, un seul bit `0x1000000` de la marque de connexion) :
    - un paquet reçu dans le sens « aller » d'une connexion, à destination de la machine, signifie que le correspondant l'a ouverte. Les connexions venues du tunnel lui-même (redirection de port d'un fournisseur) sont exclues : leurs réponses doivent y retourner ;
    - un paquet émis dans le sens « retour » marque aussi la connexion : une session SSH ouverte **avant** les règles a sa toute prochaine réponse bien routée, sans attendre un paquet du client.
+     *(v4.15.1)* Seulement les vraies réponses (`--ctstate ESTABLISHED`), jamais les paquets liés. Quand une machine virtuelle ou un client du partage LAN routé par la machine envoie un paquet plus gros que le tunnel (WireGuard : MTU 1320) avec DF, la machine répond elle-même « fragmentation nécessaire ». Le noyau rattache cet ICMP à la connexion du client, dans le sens « retour ». Il marquait cette connexion : la suite du flux partait par la passerelle d'origine, où le blocage la rejetait (réinitialisation en TCP, flux UDP coupé tant qu'il vivait). Les erreurs ICMP des connexions entrantes gardent la marque : elle est posée en `PREROUTING` et leur est rendue. Signalé par un utilisateur avec des VM libvirt, mécanisme et correctif compris ; vérifié sur un vrai noyau, avec témoin.
 2. **Route les paquets marqués** par deux règles : d'abord la table principale **privée de ses routes de longueur 0 et 1** (`suppress_prefixlength 1` : route par défaut, `0/1`, `128/1`) — réseaux locaux, exclusions et relais Tor restent valables —, puis la table `19265`, qui ne contient que la route par défaut d'origine.
 3. Active `src_valid_mark` : le filtrage de chemin inverse strict (`rp_filter=1`) ne jette pas les paquets du client (valeur rendue au démontage du tunnel).
 

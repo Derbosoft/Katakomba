@@ -360,3 +360,63 @@ class PartageLanMssTest(_BancLan):
     def test_demontage_ne_laisse_rien(self):
         self.d._teardown_lan_sharing()
         self.assertNotIn("KATAKOMBA_LAN_MSS", sh("iptables -t mangle -S"))
+
+
+class PartageLanIcmpTest(_BancLan):
+    """v4.15.1 : un client du partage (ou une VM routée par la machine)
+    envoie un datagramme plus gros que le tunnel (MTU 1320), avec DF.  La
+    machine répond elle-même « fragmentation nécessaire » ; le noyau rattache
+    cet ICMP à la connexion du client, dans le sens « retour ».
+    KATAKOMBA_RETOUR_OUT le prenait pour la réponse d'un service local et
+    marquait la connexion : la suite du flux partait par la passerelle
+    d'origine, où le partage (ou le blocage) la jetait."""
+
+    INTERNET = "203.0.113.80"
+
+    def setUp(self):
+        super().setUp()
+        sh("ip link set dev tun-katakomba mtu 1320")
+        self.d._vpn_dns_ips = ["10.111.20.1"]
+        self.assertTrue(self.d._setup_lan_sharing(), self.d.log_dump())
+        self.addCleanup(self.d._teardown_lan_sharing)
+
+    def _flux(self, port_source):
+        """Petit datagramme (le flux existe), gros datagramme avec DF, puis
+        un petit : charges des datagrammes UDP vers INTERNET:9999 vus dans
+        le tunnel."""
+        code = ("import socket,time\n"
+                "s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
+                "s.setsockopt(socket.IPPROTO_IP, 10, 2)  # IP_MTU_DISCOVER, IP_PMTUDISC_DO\n"
+                f"s.bind(('0.0.0.0', {port_source}))\n"
+                f"a=('{self.INTERNET}', 9999)\n"
+                "s.sendto(b'avant', a); time.sleep(0.3)\n"
+                "s.sendto(b'G' * 1400, a); time.sleep(0.3)\n"
+                "s.sendto(b'apres', a); time.sleep(0.3)\n")
+        client = subprocess.Popen(["nsenter", "-t", str(self.client.pid), "-n", "python3", "-c", code],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        vus = []
+        fin = time.monotonic() + 4
+        while time.monotonic() < fin:
+            if not select.select([self.tun.fd], [], [], 0.1)[0]:
+                if client.poll() is not None:
+                    break
+                continue
+            p = os.read(self.tun.fd, 2048)
+            ihl = (p[0] & 0xF) * 4
+            if p[0] >> 4 == 4 and p[9] == 17 and p[16:20] == bytes([203, 0, 113, 80]):
+                vus.append(p[ihl + 8:ihl + 13])
+        client.wait(5)
+        return vus
+
+    def test_le_flux_continue_dans_le_tunnel(self):
+        self.assertEqual(self._flux(40030), [b"avant", b"apres"])
+
+    def test_temoin_marquage_des_paquets_lies(self):
+        """L'ancienne règle (sans --ctstate ESTABLISHED) : le datagramme
+        suivant ne rejoint plus le tunnel."""
+        regles = sh("iptables -t mangle -S KATAKOMBA_RETOUR_OUT").splitlines()
+        i = next(n for n, r in enumerate(regles[1:], 1) if "--ctorigdst" in r)
+        sh("iptables -t mangle -R KATAKOMBA_RETOUR_OUT {} -m conntrack --ctdir REPLY "
+           "! --ctorigdst 10.8.0.2 -j CONNMARK --set-xmark 0x1000000/0x1000000".format(i))
+        self.assertEqual(self._flux(40031), [b"avant"],
+                         "banc faux : avec l'ancienne règle, le flux devrait être coupé")
