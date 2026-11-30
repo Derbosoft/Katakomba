@@ -1,11 +1,11 @@
 <p align="center"><img src="assets/katakomba-banniere.png" alt="Katakomba — Svb terra liberi" width="720"></p>
 
-# Katakomba — v4.15.1
+# Katakomba — v4.16.0
 
 ![Python](https://img.shields.io/badge/Python-3.8+-blue?logo=python)
 ![Platform](https://img.shields.io/badge/Platform-Ubuntu%20%7C%20Debian-orange?logo=linux)
 [![License](https://img.shields.io/badge/License-GPL--3.0-blue)](LICENSE)
-![Version](https://img.shields.io/badge/Version-4.15.1-blue)
+![Version](https://img.shields.io/badge/Version-4.16.0-blue)
 [![Tests](https://github.com/Derbosoft/Katakomba/actions/workflows/tests.yml/badge.svg)](https://github.com/Derbosoft/Katakomba/actions/workflows/tests.yml)
 [![Download](https://img.shields.io/github/v/release/Derbosoft/Katakomba?label=Download%20.deb&logo=debian)](https://github.com/Derbosoft/Katakomba/releases/latest)
 ![Systemd](https://img.shields.io/badge/Systemd-service-lightgrey?logo=linux)
@@ -124,8 +124,9 @@ For a server or a machine without a screen, use `katakomba-headless_<version>_al
 ```bash
 bash packaging/build-deb.sh          # → dist/katakomba_<version>_all.deb
                                      #   dist/katakomba-headless_<version>_all.deb
+                                     #   dist/katakomba-image_<version>_all.deb
 ```
-Both come from the same code. `katakomba-headless` leaves out the interface (GTK, launcher, AppStream metadata, icon, polkit); from `gui/` it keeps only `modele.py`, which the console commands use. The two packages replace each other (`Conflicts`/`Replaces`): installing one removes the other and keeps your settings.
+Both come from the same code. `katakomba-headless` leaves out the interface (GTK, launcher, AppStream metadata, icon, polkit); from `gui/` it keeps only `modele.py`, which the console commands use. The two packages replace each other (`Conflicts`/`Replaces`): installing one removes the other and keeps your settings. The third, `katakomba-image` *(v4.16.0)*, is independent of both: it builds VM images and neither requires nor removes Katakomba (see [Ready-made VM image](#gateway-virtual-machine)).
 The `Maintainer` field comes from `DEB_MAINTAINER`, or else from the author of the current commit (so that every build of a commit is identical). It is visible to anyone inspecting the package.
 
 The package reuses `install.sh` in "package mode" (`KATAKOMBA_PAQUET=1`, called by `postinst`). There is therefore a single installation procedure, and both paths configure the system identically.
@@ -314,7 +315,7 @@ sudo KATAKOMBA_PASSERELLE=1 apt install ./katakomba-headless_<version>_all.deb
 
 `--passerelle` (kept across updates, `--sans-passerelle` to drop it): no split DNS, no sleep hook, no systemd-resolved required. LAN sharing clients get the VPN's DNS through the gateway (`KATAKOMBA_LAN_DNS`), without it. If resolved is active anyway, the VPN's DNS is applied to it; otherwise the gateway's own name resolution is not managed. `katakomba doctor` takes this into account and checks LAN sharing.
 
-**Ready-made VM image:** [`packer/`](packer/README.md) builds a qcow2 image (server or gateway, Debian 13, Ubuntu 24.04 or 26.04), configured on first boot from cloud-init.
+**Ready-made VM image** *(v4.16.0)*: the `katakomba-image` package builds a qcow2 image (server or gateway, Debian 13, Ubuntu 24.04 or 26.04), configured on first boot from cloud-init: `katakomba-image construire debian13 passerelle`. It is a separate package, published with each release: it carries the Packer recipe ([`packer/`](packer/README.md)) and the `katakomba-headless` package of the same version, which goes into the image. It does not depend on Katakomba, and Katakomba does not depend on it. Packer itself comes from HashiCorp's repository (not in Debian or Ubuntu).
 
 `iptables` is among the installed dependencies (missing from minimal cloud images). `dnsmasq` is **required** when LAN sharing serves DHCP: the installation fails without it. With fixed-address clients (`lan-dhcp off`), it is not needed.
 

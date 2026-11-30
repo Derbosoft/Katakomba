@@ -24,6 +24,7 @@ class SyntaxTest(unittest.TestCase):
                     "uninstall.sh", "packaging/build-deb.sh",
                     "packaging/postinst", "packaging/prerm", "packaging/postrm",
                     "packer/image/katakomba-amorcage", "packer/actualiser-images.sh",
+                    "packer/katakomba-image",
                     "packer/instanciation/fabriquer-user-data.sh",
                     *sorted(str(f.relative_to(ROOT)) for f in
                             (ROOT / "packer/construction/scripts").glob("*.sh"))):
@@ -1598,7 +1599,46 @@ class PackerTest(unittest.TestCase):
         nettoyage = (self.PACKER / "construction/scripts/90-nettoyage.sh").read_text()
         self.assertIn("find /var/lib/tor -mindepth 1 -delete", nettoyage)
 
-    def test_shellcheck_couvre_l_amorcage(self):
-        """Sans extension .sh, le motif de la CI le laisserait de côté."""
+    def test_shellcheck_couvre_les_scripts_sans_extension(self):
+        """Sans extension .sh, le motif de la CI les laisserait de côté."""
         ci = (ROOT / ".github/workflows/tests.yml").read_text()
-        self.assertIn("packer/image/katakomba-amorcage", ci)
+        for script in ("packer/image/katakomba-amorcage", "packer/katakomba-image"):
+            self.assertIn(script, ci)
+
+
+class PaquetImageTest(unittest.TestCase):
+    """Paquet katakomba-image : indépendant de Katakomba, recette Packer et
+    paquet sans interface de la même version embarqués.  La commande est
+    lancée pour de vrai dans tests_noyau/test_katakomba_image.py, et le
+    paquet installé par la CI (job « Installation des paquets »)."""
+
+    BUILD = (PAQ / "build-deb.sh").read_text()
+    CONTROL = (PAQ / "control-image.in").read_text()
+
+    def test_independant_de_katakomba(self):
+        for champ in ("Conflicts:", "Replaces:", "Breaks:", "Pre-Depends:"):
+            self.assertNotIn(champ, self.CONTROL)
+        depends = next(l for l in self.CONTROL.splitlines() if l.startswith("Depends:"))
+        self.assertNotIn("katakomba", depends)
+        for dep in ("qemu-system-x86", "qemu-utils", "xorriso", "curl", "gpgv"):
+            self.assertIn(dep, depends)
+        self.assertIn("Package: katakomba-image", self.CONTROL)
+        self.assertIn("Architecture: all", self.CONTROL)
+
+    def test_paquet_sans_interface_de_la_meme_version_embarque(self):
+        self.assertIn('install -m 644 "$RACINE/dist/katakomba-headless_${VERSION}_all.deb" "$PI/"',
+                      self.BUILD)
+        # Construit après lui : sinon un ancien .deb de dist/ serait embarqué.
+        self.assertLess(self.BUILD.index('emballer "$H"'),
+                        self.BUILD.index('katakomba-headless_${VERSION}_all.deb" "$PI/"'))
+
+    def test_seuls_les_fichiers_suivis_entrent(self):
+        """Une image, un seed.iso ou un user-data laissés dans packer/ ne
+        doivent jamais finir dans un paquet publié."""
+        self.assertIn('git -C "$RACINE/packer" ls-files -z .', self.BUILD)
+        self.assertIn("find \"$PI/recette\" -name seed.iso -delete", self.BUILD)
+
+    def test_commande_installee(self):
+        self.assertIn('install -m 755 "$RACINE/packer/katakomba-image" "$I/usr/bin/katakomba-image"',
+                      self.BUILD)
+        self.assertIn('emballer "$I" "$RACINE/packaging/control-image.in"', self.BUILD)

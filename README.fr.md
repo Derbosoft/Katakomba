@@ -1,11 +1,11 @@
 <p align="center"><img src="assets/katakomba-banniere.png" alt="Katakomba — Svb terra liberi" width="720"></p>
 
-# Katakomba — v4.15.1
+# Katakomba — v4.16.0
 
 ![Python](https://img.shields.io/badge/Python-3.8+-blue?logo=python)
 ![Platform](https://img.shields.io/badge/Platform-Ubuntu%20%7C%20Debian-orange?logo=linux)
 [![License](https://img.shields.io/badge/License-GPL--3.0-blue)](LICENSE)
-![Version](https://img.shields.io/badge/Version-4.15.1-blue)
+![Version](https://img.shields.io/badge/Version-4.16.0-blue)
 [![Tests](https://github.com/Derbosoft/Katakomba/actions/workflows/tests.yml/badge.svg)](https://github.com/Derbosoft/Katakomba/actions/workflows/tests.yml)
 [![Download](https://img.shields.io/github/v/release/Derbosoft/Katakomba?label=Download%20.deb&logo=debian)](https://github.com/Derbosoft/Katakomba/releases/latest)
 ![Systemd](https://img.shields.io/badge/Systemd-service-lightgrey?logo=linux)
@@ -124,8 +124,9 @@ Pour un serveur ou une machine sans écran, prenez plutôt `katakomba-headless_<
 ```bash
 bash packaging/build-deb.sh          # → dist/katakomba_<version>_all.deb
                                      #   dist/katakomba-headless_<version>_all.deb
+                                     #   dist/katakomba-image_<version>_all.deb
 ```
-Les deux viennent du même code. `katakomba-headless` laisse de côté l'interface (GTK, lanceur, fiche AppStream, icône, polkit) ; du dossier `gui/`, il ne garde que `modele.py`, dont se servent les commandes de configuration. Les deux paquets se remplacent l'un l'autre (`Conflicts`/`Replaces`) : installer l'un retire l'autre et garde vos réglages.
+Les deux viennent du même code. `katakomba-headless` laisse de côté l'interface (GTK, lanceur, fiche AppStream, icône, polkit) ; du dossier `gui/`, il ne garde que `modele.py`, dont se servent les commandes de configuration. Les deux paquets se remplacent l'un l'autre (`Conflicts`/`Replaces`) : installer l'un retire l'autre et garde vos réglages. Le troisième, `katakomba-image` *(v4.16.0)*, est indépendant des deux : il fabrique des images de VM, sans exiger ni retirer Katakomba (voir [Image de VM toute prête](#passerelle-machine-virtuelle)).
 Le champ `Maintainer` vient de `DEB_MAINTAINER`, ou à défaut de l'auteur du commit courant (pour que toute construction d'un commit soit identique). Il est visible de quiconque inspecte le paquet.
 
 Le paquet réutilise `install.sh` en « mode paquet » (`KATAKOMBA_PAQUET=1`, appelé par le `postinst`). Il n'existe donc qu'une seule procédure d'installation, et les deux voies configurent le système à l'identique.
@@ -314,7 +315,7 @@ sudo KATAKOMBA_PASSERELLE=1 apt install ./katakomba-headless_<version>_all.deb
 
 `--passerelle` (retenu d'une mise à jour à l'autre, `--sans-passerelle` pour y renoncer) : ni DNS split, ni hook de veille, ni systemd-resolved requis. Les clients du partage reçoivent le DNS du VPN par la passerelle (`KATAKOMBA_LAN_DNS`), sans lui. Si resolved est tout de même actif, le DNS du VPN lui est appliqué ; sinon, la résolution de la passerelle elle-même n'est pas gérée. `katakomba doctor` en tient compte et vérifie le partage LAN.
 
-**Image de VM toute prête :** [`packer/`](packer/README.fr.md) construit une image qcow2 (serveur ou passerelle, Debian 13, Ubuntu 24.04 ou 26.04), configurée au premier démarrage par cloud-init.
+**Image de VM toute prête** *(v4.16.0)* : le paquet `katakomba-image` fabrique une image qcow2 (serveur ou passerelle, Debian 13, Ubuntu 24.04 ou 26.04), configurée au premier démarrage par cloud-init : `katakomba-image construire debian13 passerelle`. C'est un paquet à part, publié avec chaque version : il porte la recette Packer ([`packer/`](packer/README.fr.md)) et le paquet `katakomba-headless` de la même version, qui va dans l'image. Il ne dépend pas de Katakomba, et Katakomba ne dépend pas de lui. Packer lui-même vient du dépôt de HashiCorp (absent de Debian et d'Ubuntu).
 
 `iptables` fait partie des dépendances installées (absent des images cloud minimales). `dnsmasq` est **obligatoire** quand le partage LAN sert le DHCP : l'installation échoue sans lui. Avec des clients à adresse fixe (`lan-dhcp off`), il n'est pas nécessaire.
 

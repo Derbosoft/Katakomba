@@ -1,0 +1,20 @@
+Package: katakomba-image
+Version: @VERSION@
+Section: admin
+Priority: optional
+Architecture: all
+Maintainer: @MAINTAINER@
+Installed-Size: @TAILLE@
+Depends: qemu-system-x86, qemu-utils, xorriso, curl, gpgv
+Description: fabrique des images de VM Katakomba (Packer, cloud-init)
+ Construit une image disque qcow2 de Katakomba sans interface, à partir de
+ l'image cloud officielle de Debian 13, Ubuntu 24.04 ou Ubuntu 26.04 : en
+ serveur (tout le trafic de la VM dans le tunnel) ou en passerelle (le
+ tunnel partagé sur une seconde carte). L'image ne contient aucun secret :
+ chaque instance reçoit ses fournisseurs VPN au premier démarrage, par
+ cloud-init.
+ .
+ Indépendant de Katakomba : ni l'un ni l'autre ne s'exige. Embarque le
+ paquet katakomba-headless de la même version, installé dans les images.
+ Packer, de HashiCorp, n'est pas dans les dépôts Debian ni Ubuntu : à
+ installer depuis le dépôt de HashiCorp (commande : katakomba-image aide).

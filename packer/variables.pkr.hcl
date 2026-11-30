@@ -46,6 +46,22 @@ variable "katakomba_deb" {
   description = "Paquet katakomba-headless_<version>_all.deb déjà construit (par exemple celui d'une version publiée, vérifié). Vide : construit depuis ce dépôt par packaging/build-deb.sh."
 }
 
+variable "version_katakomba" {
+  type        = string
+  default     = ""
+  description = "Version de Katakomba, reprise dans le nom de l'image. Vide : lue dans constants.py du dépôt. La commande katakomba-image la donne (celle du paquet embarqué)."
+  validation {
+    condition     = var.version_katakomba == "" || can(regex("^[0-9]+\\.[0-9]+\\.[0-9]+$", var.version_katakomba))
+    error_message = "Version attendue : X.Y.Z."
+  }
+}
+
+variable "dossier_sortie" {
+  type        = string
+  default     = ""
+  description = "Dossier où écrire l'image (dans un sous-dossier à son nom). Vide : sortie/, à côté de cette recette."
+}
+
 variable "paquets_retires" {
   type        = list(string)
   default     = []

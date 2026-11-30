@@ -8,17 +8,22 @@
 # les scripts de construction/scripts/ s'exécutent dans l'ordre de leur numéro,
 # avec un redémarrage après 10-systeme.sh (noyau à jour, l'ancien retiré) ;
 # la VM s'éteint et son disque devient sortie/<nom>/<nom>.qcow2.
-# Détail et exemple d'instanciation : README.md.
+# Détail et exemple d'instanciation : README.md.  Paquet katakomba-image :
+# la commande katakomba-image lance cette recette (voir katakomba-image).
 
 locals {
   # Chemin absolu de ce dossier : file() et les provisionneurs résolvent
   # sinon les chemins relatifs chacun à leur façon.
   ici = abspath(path.root)
 
-  # Version lue dans le code : le nom de l'image dit ce qu'elle contient.
-  version = regex("VERSION\\s*=\\s*\"([^\"]+)\"", file("${local.ici}/../constants.py"))[0]
-  nom     = "katakomba-${local.version}-${var.distribution}-${var.mode}"
-  sortie  = "${local.ici}/sortie/${local.nom}"
+  # Version : donnée par katakomba-image (paquet), sinon lue dans le code du
+  # dépôt.  Le nom de l'image dit ce qu'elle contient.  try() : hors du
+  # dépôt, constants.py n'existe pas, et HCL peut évaluer les deux branches.
+  version_depot = try(regex("VERSION\\s*=\\s*\"([^\"]+)\"", file("${local.ici}/../constants.py"))[0], "")
+  version       = var.version_katakomba != "" ? var.version_katakomba : local.version_depot
+  nom           = "katakomba-${local.version}-${var.distribution}-${var.mode}"
+  dossier       = var.dossier_sortie != "" ? var.dossier_sortie : "${local.ici}/sortie"
+  sortie        = "${local.dossier}/${local.nom}"
 
   # Paquet installé : celui fourni, ou celui que construit le premier
   # provisionneur (construction/scripts/00-construire-deb.sh).

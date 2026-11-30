@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Construit les deux paquets Debian/Ubuntu, depuis le même code :
+# Construit les paquets Debian/Ubuntu, depuis le même code :
 #
 #     bash packaging/build-deb.sh
 #     → dist/katakomba_<version>_all.deb           avec interface graphique
 #     → dist/katakomba-headless_<version>_all.deb  sans interface (serveurs)
+#     → dist/katakomba-image_<version>_all.deb     fabrique des images de VM (Packer)
 #
-# Les deux s'excluent (Conflicts/Replaces) : installer l'un remplace l'autre,
-# réglages conservés.  Aucun droit root nécessaire.  Installation :
+# Les deux premiers s'excluent (Conflicts/Replaces) : installer l'un remplace
+# l'autre, réglages conservés.  katakomba-image est indépendant des deux.  Aucun droit root nécessaire.  Installation :
 #     sudo apt install ./dist/katakomba_<version>_all.deb
 #
 # Construction reproductible (v3.11.0) : le même commit donne, avec les mêmes
@@ -107,5 +108,36 @@ rmdir "$H/usr/share/doc/katakomba"
 
 emballer "$P" "$RACINE/packaging/control.in"
 emballer "$H" "$RACINE/packaging/control-headless.in"
+
+# katakomba-image : la recette Packer (packer/) et sa commande, plus le
+# paquet sans interface de cette version, embarqué : une version de
+# katakomba-image fabrique des images de cette version-là, sans rien
+# télécharger d'autre que l'image de base.  Indépendant des deux autres (ni
+# Conflicts ni dépendance).  Seuls les fichiers suivis par git : une image
+# ou un user-data laissés dans packer/ n'entrent jamais dans le paquet.
+I="$TMP/katakomba-image"
+PI="$I/usr/share/katakomba-image"
+install -d "$I/DEBIAN" "$I/usr/bin" "$PI/recette" "$I/usr/share/doc/katakomba-image"
+if git -C "$RACINE" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    git -C "$RACINE/packer" ls-files -z . \
+        | grep -zv -e '^README\.md$' -e '^README\.fr\.md$' -e '^katakomba-image$' \
+        | (cd "$RACINE/packer" && xargs -0 cp --parents -t "$PI/recette")
+else
+    # Archive des sources, sans .git : la recette telle quelle, sans ce que
+    # .gitignore exclut.
+    (cd "$RACINE/packer" && cp -r --parents -t "$PI/recette" \
+        plugins.pkr.hcl variables.pkr.hcl katakomba.pkr.hcl actualiser-images.sh \
+        cles construction distributions image instanciation)
+    find "$PI/recette" -name seed.iso -delete
+fi
+find "$PI/recette" -type f -exec chmod 644 {} +
+find "$PI/recette" -type f \( -name '*.sh' -o -name katakomba-amorcage \) -exec chmod 755 {} +
+install -m 755 "$RACINE/packer/katakomba-image" "$I/usr/bin/katakomba-image"
+install -m 644 "$RACINE/dist/katakomba-headless_${VERSION}_all.deb" "$PI/"
+install -m 644 "$RACINE/packer/README.md" "$RACINE/packer/README.fr.md" \
+        "$I/usr/share/doc/katakomba-image/"
+install -m 644 "$RACINE/LICENSE" "$I/usr/share/doc/katakomba-image/copyright"
+emballer "$I" "$RACINE/packaging/control-image.in"
 echo "Installation     : sudo apt install ./dist/katakomba_${VERSION}_all.deb"
 echo "Sans interface   : sudo apt install ./dist/katakomba-headless_${VERSION}_all.deb"
+echo "Images de VM     : sudo apt install ./dist/katakomba-image_${VERSION}_all.deb"

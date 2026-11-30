@@ -57,6 +57,7 @@ packer/
 ├── variables.pkr.hcl              every parameter, with its default
 ├── katakomba.pkr.hcl              the build: QEMU source + steps
 ├── actualiser-images.sh           updates the pinned base images
+├── katakomba-image                the command of the katakomba-image package
 ├── cles/                          Ubuntu's cloud image signing key
 │
 ├── distributions/                 ONE base distribution per file
@@ -97,6 +98,35 @@ Three questions, three directories: *on which base?* → `distributions/`;
 
 ## Building the image
 
+### With the `katakomba-image` package *(v4.16.0)*
+
+Each release publishes, next to `katakomba` and `katakomba-headless`, a
+separate `katakomba-image_<version>_all.deb` package. It carries this recipe
+(`/usr/share/katakomba-image/recette`), the `katakomba-headless` package of
+the same version (installed into the image), and the `katakomba-image`
+command. It does not depend on Katakomba, and Katakomba does not depend on
+it: it installs and goes away without touching it.
+
+```bash
+sudo apt install ./katakomba-image_<version>_all.deb     # pulls QEMU, xorriso, gpgv
+# Packer: from HashiCorp's repository (not in Debian or Ubuntu)
+
+katakomba-image construire debian13                      # server image, in the current directory
+katakomba-image construire ubuntu2404 passerelle --sortie ~/images
+katakomba-image construire debian13 --actualiser          # if the pinned base image is gone (404)
+katakomba-image construire debian13 -- -force             # anything after -- goes to packer build
+katakomba-image distributions                            # debian13, ubuntu2404, ubuntu2604
+katakomba-image exemples ~/mes-vm                        # commented user-data examples
+katakomba-image user-data -k ~/.ssh/id_ed25519.pub -n kk-1 amorcage/ > user-data
+```
+
+The command works on a copy of the recipe, keeps downloaded base images in
+`~/.cache/katakomba-image`, and names the image after the embedded package:
+`katakomba-<version>-<distribution>-<mode>/`. No root needed, only access to
+`/dev/kvm` (`kvm` group). The rest of this document applies as is; from a
+clone of the repository, `packer/katakomba-image` works the same way, with
+the package built from the repository's code.
+
 ### Requirements (Linux build machine)
 
 | Tool | Purpose |
@@ -111,7 +141,7 @@ Three questions, three directories: *on which base?* → `distributions/`;
 On Debian or Ubuntu: `sudo apt install qemu-system-x86 qemu-utils xorriso dpkg-dev`, and Packer from
 [HashiCorp's repository](https://developer.hashicorp.com/packer/install).
 
-### Commands
+### Commands (from the repository)
 
 From the repository root:
 

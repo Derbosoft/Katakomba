@@ -1,0 +1,156 @@
+#!/usr/bin/env bash
+# katakomba-image — fabrique une image de VM Katakomba (qcow2) avec Packer.
+#
+# Paquet katakomba-image : la recette Packer (/usr/share/katakomba-image/recette)
+# et le paquet katakomba-headless de la même version, embarqué : une version
+# de katakomba-image fabrique toujours des images de cette version-là.  Lancé
+# depuis le dépôt (packer/katakomba-image), le paquet est construit depuis le
+# code du dépôt.  Indépendant de Katakomba : rien ne l'exige ici.
+#
+#   katakomba-image construire <distribution> [serveur|passerelle] [options] [-- options de packer]
+#       --sortie DOSSIER   où écrire l'image (défaut : dossier courant)
+#       --actualiser       met d'abord à jour l'image de base épinglée
+#                          (signature vérifiée), si l'ancienne a disparu
+#   katakomba-image distributions
+#   katakomba-image user-data -k CLÉ.pub [-n NOM] DOSSIER > user-data
+#   katakomba-image exemples DOSSIER
+#   katakomba-image aide
+#
+# Documentation : /usr/share/doc/katakomba-image/README.fr.md
+set -euo pipefail
+
+PARTAGE="${KATAKOMBA_IMAGE_PARTAGE:-/usr/share/katakomba-image}"
+ICI="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+
+echec() { echo "katakomba-image : $*" >&2; exit 1; }
+
+aide() {
+    cat <<'FIN'
+katakomba-image — fabrique une image de VM Katakomba (qcow2) avec Packer
+
+  katakomba-image construire <distribution> [serveur|passerelle] [options] [-- options de packer]
+      --sortie DOSSIER   où écrire l'image (défaut : dossier courant)
+      --actualiser       met d'abord à jour l'image de base épinglée
+                         (signature vérifiée), si l'ancienne a disparu
+  katakomba-image distributions
+  katakomba-image user-data -k CLÉ.pub [-n NOM] DOSSIER > user-data
+  katakomba-image exemples DOSSIER
+  katakomba-image aide
+
+Exemples :
+  katakomba-image construire debian13
+  katakomba-image construire ubuntu2404 passerelle --sortie ~/images
+
+Packer n'est pas dans les dépôts Debian ni Ubuntu : installez-le depuis le
+dépôt de HashiCorp (https://developer.hashicorp.com/packer/install).
+Documentation : /usr/share/doc/katakomba-image/README.fr.md
+FIN
+}
+
+# Recette et paquet à installer dans l'image.
+if [ -f "$ICI/katakomba.pkr.hcl" ]; then
+    # Depuis le dépôt : la recette est ici, le paquet sera construit depuis
+    # le code (construction/scripts/00-construire-deb.sh).
+    DEPOT=1
+    RECETTE="$ICI"
+    DEB=""
+    VERSION=""
+else
+    DEPOT=0
+    RECETTE="$PARTAGE/recette"
+    [ -f "$RECETTE/katakomba.pkr.hcl" ] || echec "recette introuvable ($RECETTE) : paquet katakomba-image mal installé ?"
+    DEBS=("$PARTAGE"/katakomba-headless_*_all.deb)
+    if [ ${#DEBS[@]} != 1 ] || [ ! -f "${DEBS[0]}" ]; then
+        echec "paquet katakomba-headless embarqué introuvable dans $PARTAGE."
+    fi
+    DEB="${DEBS[0]}"
+    VERSION="${DEB##*/katakomba-headless_}"
+    VERSION="${VERSION%_all.deb}"
+fi
+
+distributions() {
+    local f
+    for f in "$RECETTE"/distributions/*.pkrvars.hcl; do
+        basename "$f" .pkrvars.hcl
+    done
+}
+
+construire() {
+    local dist="" mode=serveur sortie="$PWD" actualiser=0 passe=() f
+    [ $# -gt 0 ] || echec "distribution manquante ($(distributions | paste -sd ' ')). Voir : katakomba-image aide"
+    dist="$1"; shift
+    # Le nom devient un chemin : lettres et chiffres seulement.
+    if [[ ! "$dist" =~ ^[a-z0-9]+$ ]] || [ ! -f "$RECETTE/distributions/$dist.pkrvars.hcl" ]; then
+        echec "distribution inconnue : $dist ($(distributions | paste -sd ' '))."
+    fi
+    if [ $# -gt 0 ] && [[ "$1" != -* ]]; then
+        mode="$1"; shift
+    fi
+    case "$mode" in
+        serveur|passerelle) ;;
+        *) echec "mode inconnu : $mode (serveur ou passerelle)." ;;
+    esac
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --sortie)     [ $# -ge 2 ] || echec "--sortie : dossier manquant."
+                          sortie="$2"; shift 2 ;;
+            --actualiser) actualiser=1; shift ;;
+            --)           shift; passe=("$@"); break ;;
+            *)            echec "option inconnue : $1. Voir : katakomba-image aide" ;;
+        esac
+    done
+
+    command -v packer >/dev/null || echec "Packer introuvable. Il n'est pas dans les dépôts Debian ni Ubuntu : installez-le depuis le dépôt de HashiCorp (https://developer.hashicorp.com/packer/install)."
+    for f in qemu-system-x86_64 qemu-img; do
+        command -v "$f" >/dev/null || echec "$f introuvable (paquets qemu-system-x86, qemu-utils)."
+    done
+    mkdir -p -- "$sortie"
+    sortie="$(cd -- "$sortie" && pwd)"
+
+    # Paquet : la recette est copiée (le dossier du paquet n'est pas modifiable,
+    # et --actualiser réécrit l'image épinglée).  Dépôt : sur place, car la
+    # recette y lit constants.py et construit le paquet depuis le code.
+    local r="$RECETTE" travail=""
+    if [ "$DEPOT" = 0 ]; then
+        travail="$(mktemp -d)"
+        # shellcheck disable=SC2064  # le chemin est fixé maintenant, exprès
+        trap "rm -rf -- '$travail'" EXIT
+        cp -r -- "$RECETTE" "$travail/recette"
+        r="$travail/recette"
+    fi
+    if [ "$actualiser" = 1 ]; then
+        bash "$r/actualiser-images.sh" "$dist"
+    fi
+
+    # Images de base gardées d'une construction à l'autre.
+    export PACKER_CACHE_DIR="${PACKER_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/katakomba-image}"
+    local vars=(-var-file="$r/distributions/$dist.pkrvars.hcl" -var "mode=$mode"
+                -var "dossier_sortie=$sortie")
+    if [ "$DEPOT" = 0 ]; then
+        vars+=(-var "katakomba_deb=$DEB" -var "version_katakomba=$VERSION")
+    fi
+    packer init "$r"
+    packer build "${vars[@]}" "${passe[@]}" "$r"
+}
+
+exemples() {
+    [ $# = 1 ] || echec "usage : katakomba-image exemples DOSSIER"
+    if [ -e "$1" ] && [ -n "$(find "$1" -mindepth 1 -print -quit)" ]; then
+        echec "$1 existe et n'est pas vide."
+    fi
+    mkdir -p -- "$1"
+    cp -r -- "$RECETTE/instanciation/exemples/." "$1/"
+    echo "Exemples copiés dans $1 (serveur/, passerelle/). Remplacez chaque <…> ; ces fichiers contiendront des secrets."
+}
+
+commande="${1:-aide}"
+[ $# = 0 ] || shift
+case "$commande" in
+    construire|build)        construire "$@" ;;
+    distributions)           distributions ;;
+    user-data)               exec bash "$RECETTE/instanciation/fabriquer-user-data.sh" "$@" ;;
+    exemples|examples)       exemples "$@" ;;
+    aide|help|-h|--help)     aide ;;
+    version|--version)       echo "${VERSION:-dépôt}" ;;
+    *)                       echo "katakomba-image : commande inconnue : $commande" >&2; aide >&2; exit 2 ;;
+esac

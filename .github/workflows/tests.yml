@@ -67,7 +67,7 @@ jobs:
         run: |
           shellcheck --version
           git ls-files -z '*.sh' packaging/postinst packaging/prerm packaging/postrm \
-            packer/image/katakomba-amorcage \
+            packer/image/katakomba-amorcage packer/katakomba-image \
             | xargs -0 shellcheck
 
       - name: Ruff
@@ -180,6 +180,26 @@ jobs:
           fi
           sudo grep -q '"10.1.2.3/32"' /etc/katakomba/config.json
           test -e /opt/katakomba/constants.py
+
+      # Paquet indépendant : s'installe à côté de Katakomba et se retire sans
+      # y toucher.  Pas de « construire » : Packer est présent sur les runners
+      # et lancerait une vraie construction.
+      - name: katakomba-image, à côté de Katakomba
+        run: |
+          sudo apt-get install -y ./dist/katakomba-image_*_all.deb
+          dpkg-query -W -f='${Status}\n' katakomba | grep -q "install ok installed"
+          katakomba-image aide | grep -q "construire"
+          test "$(katakomba-image distributions | wc -l)" = 3
+          VERSION="$(katakomba-image version)"
+          test -f "/usr/share/katakomba-image/katakomba-headless_${VERSION}_all.deb"
+          test "$(dpkg-deb -f "/usr/share/katakomba-image/katakomba-headless_${VERSION}_all.deb" Package)" = katakomba-headless
+          test -x /usr/share/katakomba-image/recette/image/katakomba-amorcage
+          katakomba-image exemples "$RUNNER_TEMP/exemples"
+          test -f "$RUNNER_TEMP/exemples/passerelle/network-config"
+          sudo apt-get purge -y katakomba-image
+          test ! -e /usr/share/katakomba-image
+          dpkg-query -W -f='${Status}\n' katakomba | grep -q "install ok installed"
+          systemctl is-enabled katakomba
 
       - name: Purge
         run: |
