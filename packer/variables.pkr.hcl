@@ -11,12 +11,16 @@ variable "distribution" {
 
 variable "image_source_url" {
   type        = string
-  description = "Image cloud officielle (qcow2) servant de base."
+  description = "Image cloud officielle (qcow2) servant de base : adresse d'une image datée, épinglée par actualiser-images.sh."
 }
 
 variable "image_source_checksum" {
   type        = string
-  description = "Empreinte de l'image de base, ou « file:<url des sommes> »."
+  description = "Empreinte de l'image de base (sha256:… ou sha512:…), épinglée par actualiser-images.sh : vérifiée là contre la liste signée d'Ubuntu, ou celle de Debian, en HTTPS."
+  validation {
+    condition     = can(regex("^(sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})$", var.image_source_checksum))
+    error_message = "Empreinte attendue : sha256:<64 hex> ou sha512:<128 hex> (pas de « file: », qui ferait confiance à une liste non vérifiée)."
+  }
 }
 
 variable "utilisateur_construction" {

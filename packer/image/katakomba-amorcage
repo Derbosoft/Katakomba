@@ -69,7 +69,9 @@ if [ ! -e "$REP" ]; then
     dire "rien à faire ($REP absent)."
     exit 0
 fi
-[ -d "$REP" ] && [ ! -L "$REP" ] || echec "$REP doit être un répertoire (pas un lien)."
+if [ ! -d "$REP" ] || [ -L "$REP" ]; then
+    echec "$REP doit être un répertoire (pas un lien)."
+fi
 [ "$(stat -c %u "$REP")" = 0 ] || echec "$REP doit appartenir à root."
 command -v katakomba >/dev/null || echec "commande katakomba introuvable."
 
@@ -94,8 +96,9 @@ ajouter_fournisseur() {
         [ -f "$dossier/identifiants" ] || echec "$nom : fichier identifiants manquant pour ${ovpn[0]##*/}."
         local ids=()
         mapfile -t ids < <(lignes_brutes "$dossier/identifiants")
-        [ ${#ids[@]} -ge 2 ] && [ $(( ${#ids[@]} % 2 )) = 0 ] \
-            || echec "$nom : identifiants : identifiant puis mot de passe, par paires."
+        if [ ${#ids[@]} -lt 2 ] || [ $(( ${#ids[@]} % 2 )) != 0 ]; then
+            echec "$nom : identifiants : identifiant puis mot de passe, par paires."
+        fi
         printf '%s\n%s\n' "${ids[0]}" "${ids[1]}" \
             | "${KK[@]}" fournisseur ajouter "${ovpn[0]}" --name "$nom" --stdin
         local i
@@ -164,7 +167,8 @@ fi
 if [ -f "$REP/exclusions" ]; then
     while read -r exclusion; do
         dire "exclusion : $exclusion"
-        "${KK[@]}" exclusion ajouter "$exclusion"
+        # </dev/null : la commande ne doit pas lire les lignes suivantes.
+        "${KK[@]}" exclusion ajouter "$exclusion" </dev/null
     done < <(lignes "$REP/exclusions")
     effacer "$REP/exclusions"
 fi
@@ -177,7 +181,7 @@ if [ -f "$REP/systeme" ]; then
             *) echec "systeme : « ${commande[0]} » non admis (blocage-permanent, vsock)." ;;
         esac
         dire "système : ${commande[*]}"
-        "${KK[@]}" "${commande[@]}"
+        "${KK[@]}" "${commande[@]}" </dev/null
     done < <(lignes "$REP/systeme")
     effacer "$REP/systeme"
 fi

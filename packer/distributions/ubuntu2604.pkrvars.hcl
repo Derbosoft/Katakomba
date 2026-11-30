@@ -3,8 +3,10 @@
 # inutile à Katakomba.  80-verification.sh s'assure que son noyau a bien
 # WireGuard et vsock.
 distribution             = "ubuntu2604"
-image_source_url         = "https://cloud-images.ubuntu.com/minimal/releases/resolute/release/ubuntu-26.04-minimal-cloudimg-amd64.img"
-image_source_checksum    = "file:https://cloud-images.ubuntu.com/minimal/releases/resolute/release/SHA256SUMS"
+# Image et empreinte épinglées par ../actualiser-images.sh (ne pas modifier à
+# la main) : relancer ce script pour passer à une image plus récente.
+image_source_url         = "https://cloud-images.ubuntu.com/minimal/releases/resolute/release-20261118/ubuntu-26.04-minimal-cloudimg-amd64.img"
+image_source_checksum    = "sha256:f6c630c04d4fad012f2c4ed3a21a2b0c0f814f13f6873568da4c31d8df65c12e"
 utilisateur_construction = "ubuntu"
 
 # Inutile à une VM Katakomba sans écran (construction/scripts/15-allegement.sh).

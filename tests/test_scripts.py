@@ -22,7 +22,11 @@ class SyntaxTest(unittest.TestCase):
     def test_syntaxe_bash(self):
         for nom in ("install.sh", "repair_network.sh", "katakomba-cli.sh",
                     "uninstall.sh", "packaging/build-deb.sh",
-                    "packaging/postinst", "packaging/prerm", "packaging/postrm"):
+                    "packaging/postinst", "packaging/prerm", "packaging/postrm",
+                    "packer/image/katakomba-amorcage", "packer/actualiser-images.sh",
+                    "packer/instanciation/fabriquer-user-data.sh",
+                    *sorted(str(f.relative_to(ROOT)) for f in
+                            (ROOT / "packer/construction/scripts").glob("*.sh"))):
             r = subprocess.run(["bash", "-n", str(ROOT / nom)],
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, f"{nom} : {r.stderr}")
@@ -1553,3 +1557,48 @@ class DoctorPasserelleTest(unittest.TestCase):
         bloc = CLI[CLI.index("# ── 4. DNS"):CLI.index("# ── 5. IPv6")]
         self.assertIn("if not en_cours and not dns_non_gere:", bloc)
         self.assertLess(bloc.index("if dns_non_gere:"), bloc.index("elif manquants:"))
+
+
+class PackerTest(unittest.TestCase):
+    """Image Packer (packer/) : base épinglée, réglages de l'image.  Le
+    comportement de katakomba-amorcage est vérifié en le lançant, dans
+    tests_noyau/test_amorcage.py."""
+
+    PACKER = ROOT / "packer"
+
+    def test_images_de_base_epinglees(self):
+        """Adresse d'une image DATÉE et empreinte écrite dans le dépôt
+        (actualiser-images.sh) : jamais « latest/ », « release/ » ni
+        « file: », qui feraient confiance à une liste lue au moment de la
+        construction, sans signature vérifiée."""
+        fichiers = sorted((self.PACKER / "distributions").glob("*.pkrvars.hcl"))
+        self.assertEqual(len(fichiers), 3)
+        for f in fichiers:
+            texte = f.read_text()
+            url = re.search(r'^image_source_url *= "([^"]+)"', texte, re.M).group(1)
+            somme = re.search(r'^image_source_checksum *= "([^"]+)"', texte, re.M).group(1)
+            self.assertRegex(url, r"^https://[^/]+/.*/(20\d{6}-\d+|release-20\d{6})/[^/]+$", f.name)
+            self.assertRegex(somme, r"^(sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})$", f.name)
+
+    def test_signature_ubuntu_verifiee_par_empreinte(self):
+        script = (self.PACKER / "actualiser-images.sh").read_text()
+        self.assertIn("EMPREINTE_UBUNTU=D2EB44626FDDC30B513D5BB71A5D6C4C7DB87C81", script)
+        self.assertIn('VALIDSIG $EMPREINTE_UBUNTU ', script)
+        self.assertTrue((self.PACKER / "cles" / "ubuntu-cloudimage.gpg").stat().st_size > 0)
+
+    def test_networkd_regle_dans_les_deux_modes(self):
+        """Serveur comme passerelle : sans ManageForeignRoutes=no, le tunnel
+        se coupe à chaque redémarrage de systemd-networkd."""
+        systeme = (self.PACKER / "construction/scripts/10-systeme.sh").read_text()
+        self.assertIn("if [ -d /etc/systemd/network ]; then\n", systeme)
+        self.assertNotRegex(systeme, r"passerelle \] && \[ -d /etc/systemd/network")
+        self.assertIn("ManageForeignRoutingPolicyRules=no", systeme)
+
+    def test_etat_du_tor_systeme_efface(self):
+        nettoyage = (self.PACKER / "construction/scripts/90-nettoyage.sh").read_text()
+        self.assertIn("find /var/lib/tor -mindepth 1 -delete", nettoyage)
+
+    def test_shellcheck_couvre_l_amorcage(self):
+        """Sans extension .sh, le motif de la CI le laisserait de côté."""
+        ci = (ROOT / ".github/workflows/tests.yml").read_text()
+        self.assertIn("packer/image/katakomba-amorcage", ci)

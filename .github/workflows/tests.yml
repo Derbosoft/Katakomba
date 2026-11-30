@@ -67,6 +67,7 @@ jobs:
         run: |
           shellcheck --version
           git ls-files -z '*.sh' packaging/postinst packaging/prerm packaging/postrm \
+            packer/image/katakomba-amorcage \
             | xargs -0 shellcheck
 
       - name: Ruff

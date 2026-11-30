@@ -1,5 +1,7 @@
 # Katakomba qcow2 image (Packer)
 
+*[Version française](README.fr.md)*
+
 This directory builds a **ready-to-use qcow2 disk image**: an official cloud
 image (Debian 13 `genericcloud`, or Ubuntu 24.04 / 26.04 `minimal`) with Katakomba installed without the GUI, as
 described in the main README ("Server Without a Screen" and "Gateway (Virtual
@@ -50,10 +52,12 @@ examples, *sortie* = output, *serveur* = server, *passerelle* = gateway,
 
 ```
 packer/
-├── README.md                      this document
+├── README.md, README.fr.md        this document
 ├── plugins.pkr.hcl                required Packer plugin (qemu)
 ├── variables.pkr.hcl              every parameter, with its default
 ├── katakomba.pkr.hcl              the build: QEMU source + steps
+├── actualiser-images.sh           updates the pinned base images
+├── cles/                          Ubuntu's cloud image signing key
 │
 ├── distributions/                 ONE base distribution per file
 │   ├── debian13.pkrvars.hcl
@@ -102,6 +106,7 @@ Three questions, three directories: *on which base?* → `distributions/`;
 | `xorriso` (or `genisoimage`, `mkisofs`) | the build's cloud-init CD |
 | access to `/dev/kvm` | acceleration; without it, `-var accelerateur=tcg` (much slower) |
 | `python3`, `dpkg-deb`, `git` | building the package from this repository (not needed with `katakomba_deb`) |
+| `curl`, `gpgv` | `actualiser-images.sh` only (updating the pinned base images) |
 
 On Debian or Ubuntu: `sudo apt install qemu-system-x86 qemu-utils xorriso dpkg-dev`, and Packer from
 [HashiCorp's repository](https://developer.hashicorp.com/packer/install).
@@ -118,9 +123,9 @@ packer build -var-file=packer/distributions/debian13.pkrvars.hcl packer/
 Output:
 
 ```
-packer/sortie/katakomba-4.15.0-debian13-serveur/
-├── katakomba-4.15.0-debian13-serveur.qcow2          compressed image
-└── katakomba-4.15.0-debian13-serveur.qcow2.sha256   sha256sum -c …
+packer/sortie/katakomba-<version>-debian13-serveur/
+├── katakomba-<version>-debian13-serveur.qcow2          compressed image
+└── katakomba-<version>-debian13-serveur.qcow2.sha256   sha256sum -c …
 ```
 
 Variants:
@@ -135,14 +140,14 @@ packer build -var-file=packer/distributions/debian13.pkrvars.hcl -var mode=passe
 
 # With a released package (verify it first: main README, "Verify a download")
 packer build -var-file=packer/distributions/debian13.pkrvars.hcl \
-             -var katakomba_deb=$HOME/katakomba-headless_4.15.0_all.deb packer/
+             -var katakomba_deb=$HOME/katakomba-headless_<version>_all.deb packer/
 ```
 
 ### Parameters
 
 | Variable | Default | Role |
 |---|---|---|
-| `mode` | `serveur` | `serveur` (server): all VM traffic through the tunnel. `passerelle` (gateway): also shares the tunnel; `dnsmasq` preinstalled, systemd-networkd set to leave the daemon's routes alone |
+| `mode` | `serveur` | `serveur` (server): all VM traffic through the tunnel. `passerelle` (gateway): also shares the tunnel; `dnsmasq` preinstalled |
 | `katakomba_deb` | *(empty)* | supplied `katakomba-headless_*.deb`; empty: built from this repository (`packaging/build-deb.sh`) |
 | `paquets_supplementaires` | `["qemu-guest-agent"]` | extra packages |
 | `paquets_retires` | set per distribution | packages removed as useless (see below) |
@@ -152,9 +157,34 @@ packer build -var-file=packer/distributions/debian13.pkrvars.hcl \
 | `sans_ecran` | `true` | `false` shows the build VM console |
 
 The variables of `distributions/*.pkrvars.hcl` (`image_source_url`,
-`image_source_checksum`, `utilisateur_construction`) describe the base image;
-its checksum is verified against the list published by the distribution. For
-another base, copy one of these files.
+`image_source_checksum`, `utilisateur_construction`) describe the base image.
+For another base, copy one of these files.
+
+### Pinned base images
+
+Each `distributions/*.pkrvars.hcl` names a **dated** image and its checksum,
+written in the repository: Packer checks the downloaded image against it, and
+a change of base image shows up in git like any other change (as GitHub
+actions pinned by hash). `packer/actualiser-images.sh` writes them:
+
+```bash
+bash packer/actualiser-images.sh                # all three distributions
+bash packer/actualiser-images.sh ubuntu2404     # just one
+```
+
+- **Ubuntu**: the `SHA256SUMS` list is signed. The script checks the signature
+  with `gpgv` and the key in `cles/ubuntu-cloudimage.gpg` (exported from the
+  `ubuntu-keyring` package), then that the signing key's fingerprint is
+  `D2EB 4462 6FDD C30B 513D 5BB7 1A5D 6C4C 7DB8 7C81` (*UEC Image Automatic
+  Signing Key*).
+- **Debian**: its cloud images publish no signed list; `SHA512SUMS` is read
+  over HTTPS from cloud.debian.org, its only source.
+
+It picks the most recent image published at least 7 days ago (`DELAI=n` to
+change, as Dependabot's cooldown). The build then upgrades the system with
+apt, whose packages are signed, so a base a few weeks old leaves nothing old
+in the image. Old dated images eventually disappear from the servers: a
+build failing with a 404 error means it is time to run the script again.
 
 Both bases are the distribution's smallest official cloud image: Debian
 `genericcloud` (cloud kernel, virtual drivers only) and Ubuntu `minimal`
@@ -178,14 +208,18 @@ previous one is removed instead of staying in the image.
   instance's first boot. If they are lost (VM powered off hard right after,
   writes not yet on disk), sshd would never start again; this unit recreates
   them before sshd, and does nothing while any key exists.
+- `ManageForeignRoutes=no` and `ManageForeignRoutingPolicyRules=no` for
+  systemd-networkd, in both modes: otherwise each networkd restart removes the
+  daemon's routes and rules, and the tunnel is cut for up to 30 s (main
+  README, "Routing removed by a third party").
 - With `mode=passerelle`: gateway mode recorded (`/var/lib/katakomba/passerelle`),
-  `dnsmasq` present (system service disabled: the daemon runs its own),
-  `ManageForeignRoutes=no` and `ManageForeignRoutingPolicyRules=no` for
-  systemd-networkd.
+  `dnsmasq` present (system service disabled: the daemon runs its own).
 
 Erased before shutdown (`90-nettoyage.sh`): `/etc/machine-id` (a managed
 WireGuard slot is bound to it, so each instance gets its own), SSH host keys,
-cloud-init state, Tor data and daemon state, shell history, logs, apt lists.
+cloud-init state, Tor data and daemon state, the system Tor's state
+(`/var/lib/tor`: its service runs once when installed; Katakomba's Tor has its
+own directory), shell history, logs, apt lists.
 The build access password is locked.
 
 
@@ -333,7 +367,7 @@ bash packer/instanciation/fabriquer-user-data.sh -k ~/.ssh/id_ed25519.pub -n kat
 With libvirt (`virt-install` ≥ 4.0 passes cloud-init data itself):
 
 ```bash
-IMG=packer/sortie/katakomba-4.15.0-debian13-serveur/katakomba-4.15.0-debian13-serveur.qcow2
+IMG=packer/sortie/katakomba-<version>-debian13-serveur/katakomba-<version>-debian13-serveur.qcow2
 sudo cp "$IMG" /var/lib/libvirt/images/katakomba-1.qcow2
 sudo qemu-img resize /var/lib/libvirt/images/katakomba-1.qcow2 10G
 
@@ -412,8 +446,8 @@ cloud-init status --long              # cloud-init itself
 
 | Symptom | Usual cause |
 |---|---|
-| `/etc/katakomba-amorcage` still there | an error: the `ERREUR` line in the journal says which; fix the file, run `sudo katakomba-amorcage` |
-| "provider … already exists" | item applied in an earlier run, then dropped again: remove it from the directory |
+| `/etc/katakomba-amorcage` still there | an error, shown in the journal (an `ERREUR` line, or the message of the `katakomba` command that failed); fix the file, run `sudo katakomba-amorcage` |
+| `A provider named “…” already exists.` | item applied in an earlier run, then dropped again: remove it from the directory |
 | `katakomba.service` failed with code 78 | no provider: the bootstrap found nothing (check the `write_files` paths) |
 | no trace of the bootstrap | user-data not read: is the first line `#cloud-config`? was this `instance-id` already seen by this VM? |
 

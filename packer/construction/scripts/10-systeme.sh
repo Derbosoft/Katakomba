@@ -22,13 +22,15 @@ if [ ${#PAQUETS[@]} -gt 0 ]; then
     apt-get install -y --no-install-recommends "${PAQUETS[@]}"
 fi
 
-if [ "${MODE:-serveur}" = passerelle ] && [ -d /etc/systemd/network ]; then
-    # systemd-networkd (images cloud) ne doit pas retirer les routes /32 des
-    # relais Tor ni les règles de routage que pose le daemon (README,
-    # « Derrière un réseau NATé »).
+if [ -d /etc/systemd/network ]; then
+    # systemd-networkd (images cloud), dans les deux modes : à chaque
+    # redémarrage, il retirerait les routes /32 des relais Tor et les règles
+    # de routage que pose le daemon, et le tunnel resterait coupé jusqu'à
+    # 30 s, le temps que le daemon les repose (README, « Routage effacé par
+    # un tiers »).
     install -d -m 755 /etc/systemd/networkd.conf.d
     cat > /etc/systemd/networkd.conf.d/katakomba.conf <<'EOF'
-# Katakomba (image passerelle) : routes et règles posées par le daemon.
+# Katakomba : routes et règles posées par le daemon.
 [Network]
 ManageForeignRoutes=no
 ManageForeignRoutingPolicyRules=no

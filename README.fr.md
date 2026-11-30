@@ -314,7 +314,7 @@ sudo KATAKOMBA_PASSERELLE=1 apt install ./katakomba-headless_<version>_all.deb
 
 `--passerelle` (retenu d'une mise à jour à l'autre, `--sans-passerelle` pour y renoncer) : ni DNS split, ni hook de veille, ni systemd-resolved requis. Les clients du partage reçoivent le DNS du VPN par la passerelle (`KATAKOMBA_LAN_DNS`), sans lui. Si resolved est tout de même actif, le DNS du VPN lui est appliqué ; sinon, la résolution de la passerelle elle-même n'est pas gérée. `katakomba doctor` en tient compte et vérifie le partage LAN.
 
-**Image de VM toute prête :** [`packer/`](packer/README.md) construit une image qcow2 (serveur ou passerelle, Debian 13, Ubuntu 24.04 ou 26.04), configurée au premier démarrage par cloud-init (documentation en anglais).
+**Image de VM toute prête :** [`packer/`](packer/README.fr.md) construit une image qcow2 (serveur ou passerelle, Debian 13, Ubuntu 24.04 ou 26.04), configurée au premier démarrage par cloud-init.
 
 `iptables` fait partie des dépendances installées (absent des images cloud minimales). `dnsmasq` est **obligatoire** quand le partage LAN sert le DHCP : l'installation échoue sans lui. Avec des clients à adresse fixe (`lan-dhcp off`), il n'est pas nécessaire.
 

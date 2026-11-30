@@ -25,6 +25,10 @@ done
 verif "service tor du système désactivé"    bash -c '! systemctl is-enabled tor.service'
 verif "tor-geoipdb (exclusion de pays)"      dpkg-query -W tor-geoipdb
 verif "filet des clés SSH activé"            systemctl is-enabled katakomba-cles-ssh.service
+if [ -d /etc/systemd/network ]; then
+    verif "networkd laisse les routes du daemon" \
+          grep -qx 'ManageForeignRoutes=no' /etc/systemd/networkd.conf.d/katakomba.conf
+fi
 
 # Allègement : aucun paquet retiré n'est revenu.
 read -r -a RETIRES <<< "${PAQUETS_RETIRES:-}"
