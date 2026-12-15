@@ -28,3 +28,6 @@ dist/
 packer/sortie/
 packer_cache/
 packer/instanciation/**/seed.iso
+
+# Pont compilé (pont/) : artefacts de cargo
+pont/target/

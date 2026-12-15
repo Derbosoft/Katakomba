@@ -1,0 +1,30 @@
+# Pont WireGuard → Tor, compilé : même contrat que pont_wg.py
+# (tests/test_pont_contrat.py).  Livré à part, paquet katakomba-pont (v5.0).
+[package]
+name = "katakomba-pont"
+version = "5.0.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "Pont WireGuard (UDP) → Tor → WireGuard emballé dans du TCP"
+publish = false
+
+[[bin]]
+name = "pont-wg"
+path = "src/main.rs"
+
+# Le moins possible : la crate openssl (TLS de Proton, AES, MD5, SHA-256,
+# HMAC), liée à la libssl du système, et libc pour l'heure locale du journal.
+[dependencies]
+openssl = "0.10"
+libc = "0.2"
+
+# Une panique arrête le processus : le daemon voit le pont mort et reprend
+# pont_wg.py, plutôt qu'un fil disparu en silence et un pont figé.
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+lto = true
+codegen-units = 1
+strip = true

@@ -105,6 +105,58 @@ jobs:
       - name: Vérifications
         run: sudo bash tests_noyau/lancer.sh -v
 
+  # Le pont compilé (pont/, v5.0) : ses propres essais, puis le même
+  # contrat que pont_wg.py, vu de l'extérieur (tests/test_pont_contrat.py,
+  # cap des 30 s compris), et le vrai tunnel WireGuard à travers lui
+  # (tests_noyau/test_wireguard.py).  Rust à la version de
+  # pont/rust-toolchain.toml ; Cargo.lock fait foi (--locked).
+  pont:
+    name: Pont compilé
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: pont
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: OpenSSL, WireGuard et Rust
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libssl-dev pkg-config \
+            wireguard-tools python3-cryptography
+          VERSION="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+          rustup toolchain install "$VERSION" --profile minimal -c clippy,rustfmt
+          cargo --version
+
+      - name: Format et Clippy
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Essais Rust
+        run: cargo test --locked
+
+      - name: Construction
+        run: |
+          cargo build --release --locked
+          ldd target/release/pont-wg
+
+      - name: Contrat du pont
+        working-directory: .
+        env:
+          KATAKOMBA_ESSAIS_LONGS: "1"
+        run: |
+          KATAKOMBA_PONT="$PWD/pont/target/release/pont-wg" \
+            python3 -m unittest tests.test_pont_contrat -v
+
+      - name: Vrai tunnel à travers le pont
+        working-directory: .
+        run: |
+          sudo env KATAKOMBA_PONT="$PWD/pont/target/release/pont-wg" \
+            bash tests_noyau/lancer.sh -v -p test_wireguard.py
+
   paquet:
     name: Paquet .deb
     runs-on: ubuntu-24.04
