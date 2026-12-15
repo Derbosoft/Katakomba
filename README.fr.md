@@ -125,9 +125,10 @@ Pour un serveur ou une machine sans écran, prenez plutôt `katakomba-headless_<
 bash packaging/build-deb.sh          # → dist/katakomba_<version>_all.deb
                                      #   dist/katakomba-headless_<version>_all.deb
                                      #   dist/katakomba-image_<version>_all.deb
+bash packaging/build-pont.sh         # → dist/katakomba-pont_<version>_amd64.deb (il faut podman)
 ```
-Les deux viennent du même code. `katakomba-headless` laisse de côté l'interface (GTK, lanceur, fiche AppStream, icône, polkit) ; du dossier `gui/`, il ne garde que `modele.py`, dont se servent les commandes de configuration. Les deux paquets se remplacent l'un l'autre (`Conflicts`/`Replaces`) : installer l'un retire l'autre et garde vos réglages. Le troisième, `katakomba-image` *(v4.16.0)*, est indépendant des deux : il fabrique des images de VM, sans exiger ni retirer Katakomba (voir [Image de VM toute prête](#passerelle-machine-virtuelle)).
-Le champ `Maintainer` vient de `DEB_MAINTAINER`, ou à défaut de l'auteur du commit courant (pour que toute construction d'un commit soit identique). Il est visible de quiconque inspecte le paquet.
+Les deux viennent du même code. `katakomba-headless` laisse de côté l'interface (GTK, lanceur, fiche AppStream, icône, polkit) ; du dossier `gui/`, il ne garde que `modele.py`, dont se servent les commandes de configuration. Les deux paquets se remplacent l'un l'autre (`Conflicts`/`Replaces`) : installer l'un retire l'autre et garde vos réglages. Le troisième, `katakomba-image` *(v4.16.0)*, est indépendant des deux : il fabrique des images de VM, sans exiger ni retirer Katakomba (voir [Image de VM toute prête](#passerelle-machine-virtuelle)). Le quatrième, `katakomba-pont` *(v5.0, amd64)*, est le pont WireGuard compilé (voir *Pont compilé*) : il est construit dans un conteneur figé (`ubuntu:24.04` par empreinte, paquets d'Ubuntu à une date fixe, Rust et crates par empreintes), compilé sans réseau ; il ne faut donc pas Rust sur la machine, seulement `podman`.
+Le champ `Maintainer` est un pseudonyme fixe, jamais repris de l'auteur du commit courant (`DEB_MAINTAINER` le remplace au besoin). Il est visible de quiconque inspecte le paquet.
 
 Le paquet réutilise `install.sh` en « mode paquet » (`KATAKOMBA_PAQUET=1`, appelé par le `postinst`). Il n'existe donc qu'une seule procédure d'installation, et les deux voies configurent le système à l'identique.
 
@@ -147,6 +148,7 @@ gh attestation verify katakomba_<version>_all.deb -R Derbosoft/Katakomba   # 2. 
 ```bash
 git clone https://github.com/Derbosoft/Katakomba && cd Katakomba && git checkout v<version>
 bash packaging/build-deb.sh && sha256sum dist/*.deb      # à comparer avec SHA256SUMS
+bash packaging/build-pont.sh && sha256sum dist/*.deb     # dès la v5.0 : katakomba-pont aussi (podman)
 ```
 
 Les actions GitHub utilisées par les workflows sont figées par empreinte de commit (une étiquette comme `v4` peut être déplacée vers un autre code, pas une empreinte), et Dependabot propose les mises à jour.
@@ -396,7 +398,7 @@ interface WireGuard (noyau, tun-katakomba) ──UDP──► pont, 127.0.0.1:51
 
 Rien de ce qui entoure WireGuard n'est chiffré ni vérifié par le pont : ce n'est qu'un moyen de passer. L'authentification et le chiffrement, c'est WireGuard qui les assure, de bout en bout.
 
-**Pont compilé** *(v4.18.0, préparation de la v5.0)* : un pont compilé, livré à part dans le paquet `katakomba-pont`, prendra la place de `pont_wg.py` quand il est installé (`/usr/libexec/katakomba/pont-wg`). Il tient le même contrat, vérifié par la même série d'essais (`tests/test_pont_contrat.py`). Le daemon ne le lance que si le fichier et ses dossiers appartiennent à root et ne sont modifiables que par lui. Un pont compilé refusé, muet au démarrage ou arrêté de lui-même cède la place à `pont_wg.py`, jusqu'à sa mise à jour ou au redémarrage du service : il ne coûte jamais le tunnel. `katakomba doctor` indique quel pont porte le tunnel, et pourquoi ce n'est pas le pont compilé quand il est installé. Pour revenir à `pont_wg.py`, il suffira de désinstaller `katakomba-pont`.
+**Pont compilé** *(v4.18.0, préparation de la v5.0)* : un pont compilé, livré à part dans le paquet `katakomba-pont`, prendra la place de `pont_wg.py` quand il est installé (`/usr/libexec/katakomba/pont-wg`). Il tient le même contrat, vérifié par la même série d'essais (`tests/test_pont_contrat.py`), que la CI passe au binaire même du paquet, avec un vrai tunnel WireGuard à travers lui. Le daemon ne le lance que si le fichier et ses dossiers appartiennent à root et ne sont modifiables que par lui. Un pont compilé refusé, muet au démarrage ou arrêté de lui-même cède la place à `pont_wg.py`, jusqu'à sa mise à jour ou au redémarrage du service : il ne coûte jamais le tunnel. `katakomba doctor` indique quel pont porte le tunnel, et pourquoi ce n'est pas le pont compilé quand il est installé. Pour revenir à `pont_wg.py`, il suffira de désinstaller `katakomba-pont`.
 
 ### Fournisseurs et emballages
 
@@ -542,6 +544,7 @@ katakomba/
 ├── constants.py         Constantes partagées interface + daemon (chemins, config par défaut)
 ├── validation.py        Listes blanches : directives .ovpn, .conf WireGuard, options torrc (daemon + GUI)
 ├── pont_wg.py           Pont WireGuard → Tor : emballages Proton (TLS), IVPN (VMess), Mullvad (udp-over-tcp)
+├── pont/                Le même pont, compilé (Rust, v5.0) : src/, conteneur/ (image de construction figée)
 ├── statut_vsock.py      État lisible depuis l'hôte d'une VM : status, ip, doctor, restart (vsock)
 ├── ivpn.py              Configuration WireGuard d'un compte IVPN, obtenue par son API à travers Tor
 ├── mullvad.py           Appareils WireGuard d'un compte Mullvad, par son API à travers Tor
@@ -550,7 +553,7 @@ katakomba/
 ├── i18n.py              Traductions : choix de la langue, lecture des catalogues po/
 ├── install.sh           Script d'installation Ubuntu/Debian (sources, ou mode paquet)
 ├── uninstall.sh         Désinstallation (katakomba uninstall, prerm du paquet)
-├── packaging/           Paquet .deb : build-deb.sh, control, postinst/prerm/postrm, lanceur
+├── packaging/           Paquets .deb : build-deb.sh, build-pont.sh, control, postinst/prerm/postrm, lanceur
 ├── repair_network.sh    Script de réparation réseau (nettoyage iptables, routes, DNS)
 ├── katakomba-cli.sh     Source du CLI — copié dans /usr/local/bin/katakomba par install.sh
 ├── template.ovpn        Modèle commenté pour créer un fichier .ovpn compatible

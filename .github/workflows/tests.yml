@@ -105,11 +105,11 @@ jobs:
       - name: Vérifications
         run: sudo bash tests_noyau/lancer.sh -v
 
-  # Le pont compilé (pont/, v5.0) : ses propres essais, puis le même
-  # contrat que pont_wg.py, vu de l'extérieur (tests/test_pont_contrat.py,
-  # cap des 30 s compris), et le vrai tunnel WireGuard à travers lui
-  # (tests_noyau/test_wireguard.py).  Rust à la version de
-  # pont/rust-toolchain.toml ; Cargo.lock fait foi (--locked).
+  # Le code du pont compilé (pont/, v5.0) : format, Clippy, ses propres
+  # essais.  Rust à la version de pont/rust-toolchain.toml ; Cargo.lock fait
+  # foi (--locked).  Le binaire livré, lui, sort du conteneur figé
+  # (packaging/build-pont.sh, job « Paquet .deb ») et c'est lui que le job
+  # « Pont livré » éprouve.
   pont:
     name: Pont compilé
     runs-on: ubuntu-24.04
@@ -121,11 +121,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: OpenSSL, WireGuard et Rust
+      - name: OpenSSL et Rust
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libssl-dev pkg-config \
-            wireguard-tools python3-cryptography
+          sudo apt-get install -y --no-install-recommends libssl-dev pkg-config
           VERSION="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
           rustup toolchain install "$VERSION" --profile minimal -c clippy,rustfmt
           cargo --version
@@ -138,23 +137,41 @@ jobs:
       - name: Essais Rust
         run: cargo test --locked
 
-      - name: Construction
+  # Le binaire tel que livré, tiré du paquet katakomba-pont : le même contrat
+  # que pont_wg.py, vu de l'extérieur (tests/test_pont_contrat.py, cap des
+  # 30 s compris), et le vrai tunnel WireGuard à travers lui
+  # (tests_noyau/test_wireguard.py).
+  pont-livre:
+    name: Pont livré
+    needs: paquet
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: katakomba-deb
+          path: dist
+
+      - name: WireGuard et binaire du paquet
         run: |
-          cargo build --release --locked
-          ldd target/release/pont-wg
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends wireguard-tools python3-cryptography
+          dpkg-deb -x dist/katakomba-pont_*_amd64.deb "$RUNNER_TEMP/pont"
+          ldd "$RUNNER_TEMP/pont/usr/libexec/katakomba/pont-wg"
 
       - name: Contrat du pont
-        working-directory: .
         env:
           KATAKOMBA_ESSAIS_LONGS: "1"
         run: |
-          KATAKOMBA_PONT="$PWD/pont/target/release/pont-wg" \
+          KATAKOMBA_PONT="$RUNNER_TEMP/pont/usr/libexec/katakomba/pont-wg" \
             python3 -m unittest tests.test_pont_contrat -v
 
       - name: Vrai tunnel à travers le pont
-        working-directory: .
         run: |
-          sudo env KATAKOMBA_PONT="$PWD/pont/target/release/pont-wg" \
+          sudo env KATAKOMBA_PONT="$RUNNER_TEMP/pont/usr/libexec/katakomba/pont-wg" \
             bash tests_noyau/lancer.sh -v -p test_wireguard.py
 
   paquet:
@@ -175,13 +192,22 @@ jobs:
       - name: build-deb.sh
         run: bash packaging/build-deb.sh
 
+      # Pont compilé, dans le conteneur figé (podman, présent sur le runner).
+      - name: build-pont.sh
+        run: |
+          podman --version
+          bash packaging/build-pont.sh
+          dpkg-deb -I dist/katakomba-pont_*_amd64.deb
+          dpkg-deb -c dist/katakomba-pont_*_amd64.deb
+
       # Construction reproductible : un second passage, depuis une autre copie
       # et avec un autre umask, doit donner les mêmes octets.
       - name: Reproductibilité
         run: |
           sha256sum dist/*.deb | sed 's| dist/| |' | sort > /tmp/premier
-          cp -a . /tmp/copie && rm -rf /tmp/copie/dist
-          (cd /tmp/copie && umask 077 && bash packaging/build-deb.sh >/dev/null)
+          cp -a . /tmp/copie && rm -rf /tmp/copie/dist /tmp/copie/pont/target
+          (cd /tmp/copie && umask 077 && bash packaging/build-deb.sh >/dev/null \
+                                      && bash packaging/build-pont.sh >/dev/null)
           sha256sum /tmp/copie/dist/*.deb | sed 's| /tmp/copie/dist/| |' | sort > /tmp/second
           cat /tmp/premier
           diff /tmp/premier /tmp/second
@@ -253,8 +279,29 @@ jobs:
           dpkg-query -W -f='${Status}\n' katakomba | grep -q "install ok installed"
           systemctl is-enabled katakomba
 
+      # Pont compilé : là où le daemon le cherche, avec des droits qu'il
+      # accepte (root jusqu'à /, rien de modifiable par un autre compte).
+      - name: katakomba-pont, à côté de Katakomba
+        run: |
+          sudo apt-get install -y ./dist/katakomba-pont_*_amd64.deb
+          /usr/libexec/katakomba/pont-wg -h | grep -q -- "--emballage"
+          test "$(stat -c '%U %a' /usr/libexec/katakomba/pont-wg)" = "root 755"
+          cd /opt/katakomba
+          python3 -I -c '
+          import sys; sys.path.insert(0, "/opt/katakomba")
+          from daemon.core import PONT_BINAIRE
+          from daemon.wireguard import defaut_binaire
+          raison = defaut_binaire(PONT_BINAIRE)
+          print(PONT_BINAIRE, raison or "accepté")
+          sys.exit(1 if raison else 0)'
+          sudo apt-get purge -y katakomba-pont
+          test ! -e /usr/libexec/katakomba
+          dpkg-query -W -f='${Status}\n' katakomba | grep -q "install ok installed"
+          sudo apt-get install -y ./dist/katakomba-pont_*_amd64.deb
+
       - name: Purge
         run: |
+          sudo apt-get purge -y katakomba-pont
           sudo apt-get purge -y katakomba
           test ! -e /etc/katakomba
           test ! -e /opt/katakomba

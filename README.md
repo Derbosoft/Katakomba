@@ -125,9 +125,10 @@ For a server or a machine without a screen, use `katakomba-headless_<version>_al
 bash packaging/build-deb.sh          # → dist/katakomba_<version>_all.deb
                                      #   dist/katakomba-headless_<version>_all.deb
                                      #   dist/katakomba-image_<version>_all.deb
+bash packaging/build-pont.sh         # → dist/katakomba-pont_<version>_amd64.deb (needs podman)
 ```
-Both come from the same code. `katakomba-headless` leaves out the interface (GTK, launcher, AppStream metadata, icon, polkit); from `gui/` it keeps only `modele.py`, which the console commands use. The two packages replace each other (`Conflicts`/`Replaces`): installing one removes the other and keeps your settings. The third, `katakomba-image` *(v4.16.0)*, is independent of both: it builds VM images and neither requires nor removes Katakomba (see [Ready-made VM image](#gateway-virtual-machine)).
-The `Maintainer` field comes from `DEB_MAINTAINER`, or else from the author of the current commit (so that every build of a commit is identical). It is visible to anyone inspecting the package.
+Both come from the same code. `katakomba-headless` leaves out the interface (GTK, launcher, AppStream metadata, icon, polkit); from `gui/` it keeps only `modele.py`, which the console commands use. The two packages replace each other (`Conflicts`/`Replaces`): installing one removes the other and keeps your settings. The third, `katakomba-image` *(v4.16.0)*, is independent of both: it builds VM images and neither requires nor removes Katakomba (see [Ready-made VM image](#gateway-virtual-machine)). The fourth, `katakomba-pont` *(v5.0, amd64)*, is the compiled WireGuard bridge (see *Compiled bridge*): it is built in a pinned container (`ubuntu:24.04` by digest, Ubuntu packages from a fixed date, Rust and crates by checksum), compiled without network access, so no Rust is needed on the machine, only `podman`.
+The `Maintainer` field is a fixed pseudonym, never taken from the author of the current commit (`DEB_MAINTAINER` replaces it if needed). It is visible to anyone inspecting the package.
 
 The package reuses `install.sh` in "package mode" (`KATAKOMBA_PAQUET=1`, called by `postinst`). There is therefore a single installation procedure, and both paths configure the system identically.
 
@@ -147,6 +148,7 @@ gh attestation verify katakomba_<version>_all.deb -R Derbosoft/Katakomba   # 2. 
 ```bash
 git clone https://github.com/Derbosoft/Katakomba && cd Katakomba && git checkout v<version>
 bash packaging/build-deb.sh && sha256sum dist/*.deb      # compare with SHA256SUMS
+bash packaging/build-pont.sh && sha256sum dist/*.deb     # from v5.0: katakomba-pont too (podman)
 ```
 
 The GitHub actions used by the workflows are pinned by commit hash (a tag such as `v4` can be moved to other code; a hash cannot), and Dependabot proposes updates.
@@ -396,7 +398,7 @@ WireGuard interface (kernel, tun-katakomba) ──UDP──► bridge, 127.0.0.1
 
 Nothing around WireGuard is encrypted or verified by the bridge: it is only a way through. Authentication and encryption are WireGuard's job, end to end.
 
-**Compiled bridge** *(v4.18.0, groundwork for v5.0)*: a compiled bridge, shipped separately in the `katakomba-pont` package, will take the place of `pont_wg.py` when installed (`/usr/libexec/katakomba/pont-wg`). It keeps the same contract, checked by the same test suite (`tests/test_pont_contrat.py`). The daemon only starts it if the file and its folders belong to root and only root can modify them. A compiled bridge that is refused, silent at startup or stops on its own gives way to `pont_wg.py` until it is updated or the service restarts: it never costs the tunnel. `katakomba doctor` shows which bridge carries the tunnel, and why it is not the compiled one when that one is installed. To go back to `pont_wg.py`, uninstalling `katakomba-pont` will be enough.
+**Compiled bridge** *(v4.18.0, groundwork for v5.0)*: a compiled bridge, shipped separately in the `katakomba-pont` package, will take the place of `pont_wg.py` when installed (`/usr/libexec/katakomba/pont-wg`). It keeps the same contract, checked by the same test suite (`tests/test_pont_contrat.py`), run by the CI against the very binary of the package, along with a real WireGuard tunnel through it. The daemon only starts it if the file and its folders belong to root and only root can modify them. A compiled bridge that is refused, silent at startup or stops on its own gives way to `pont_wg.py` until it is updated or the service restarts: it never costs the tunnel. `katakomba doctor` shows which bridge carries the tunnel, and why it is not the compiled one when that one is installed. To go back to `pont_wg.py`, uninstalling `katakomba-pont` will be enough.
 
 ### Providers and wrappings
 
@@ -542,6 +544,7 @@ katakomba/
 ├── constants.py         Constants shared by the interface and the daemon (paths, default config)
 ├── validation.py        Allowlists: .ovpn directives, WireGuard .conf files, torrc options (daemon + GUI)
 ├── pont_wg.py           WireGuard → Tor bridge: Proton (TLS), IVPN (VMess), Mullvad (udp-over-tcp) wrappings
+├── pont/                The same bridge compiled (Rust, v5.0): src/, conteneur/ (pinned build image)
 ├── statut_vsock.py      Status readable from a VM's host: status, ip, doctor, restart (vsock)
 ├── ivpn.py              WireGuard configuration of an IVPN account, from its API through Tor
 ├── mullvad.py           WireGuard devices of a Mullvad account, through its API over Tor
@@ -550,7 +553,7 @@ katakomba/
 ├── i18n.py              Translations: language choice, reading the po/ catalogues
 ├── install.sh           Ubuntu/Debian installation script (source, or package mode)
 ├── uninstall.sh         Uninstallation (katakomba uninstall, package prerm)
-├── packaging/           .deb package: build-deb.sh, control, postinst/prerm/postrm, launcher
+├── packaging/           .deb packages: build-deb.sh, build-pont.sh, control, postinst/prerm/postrm, launcher
 ├── repair_network.sh    Network repair script (iptables, routes, DNS cleanup)
 ├── katakomba-cli.sh     CLI source — copied to /usr/local/bin/katakomba by install.sh
 ├── run-tests.sh         Test-suite runner (+ network fingerprint before/after)

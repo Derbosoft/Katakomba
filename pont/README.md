@@ -32,4 +32,28 @@ KATAKOMBA_PONT=$PWD/pont/target/release/pont-wg bash tests_noyau/lancer.sh -p te
 ```
 
 `KATAKOMBA_ESSAIS_LONGS=1` ajoute l'essai du cap des 30 s (une minute et
-demie).  La CI (job « Pont compilé ») fait tout cela à chaque push.
+demie).
+
+## Le paquet
+
+```sh
+bash packaging/build-pont.sh     # → dist/katakomba-pont_<version>_amd64.deb
+```
+
+Il faut podman, pas Rust.  L'image de construction (`conteneur/`) fige
+tout ce qui entre dans le binaire : `ubuntu:24.04` par empreinte, paquets
+d'Ubuntu à la date d'un instantané (snapshot.ubuntu.com), Rust et crates
+par empreintes.  Compilation et paquet s'y font sans réseau.  Le même
+commit donne le même `.deb` à l'octet près, ici comme en CI.
+
+Mettre à jour Rust : `rust-toolchain.toml` et, dans `conteneur/preparer.sh`,
+la version et les trois empreintes (relevées après vérification de la
+signature de Rust).  Base et instantané d'Ubuntu se mettent à jour ensemble
+(`Dockerfile`, `INSTANTANE`).  Les crates : Dependabot.
+
+La version du paquet est celle de Katakomba (`constants.py`), reprise dans
+`Cargo.toml` et `Cargo.lock`.
+
+En CI : job « Pont compilé » (format, Clippy, essais Rust), « Paquet .deb »
+(construction, deux fois, mêmes octets), « Pont livré » (contrat et vrai
+tunnel, avec le binaire du paquet), « Installation des paquets ».

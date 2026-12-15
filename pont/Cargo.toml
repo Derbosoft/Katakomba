@@ -1,8 +1,9 @@
 # Pont WireGuard → Tor, compilé : même contrat que pont_wg.py
 # (tests/test_pont_contrat.py).  Livré à part, paquet katakomba-pont (v5.0).
+# Version : celle de Katakomba (constants.py), ici et dans Cargo.lock.
 [package]
 name = "katakomba-pont"
-version = "5.0.0"
+version = "4.18.0"
 edition = "2021"
 license = "GPL-3.0-only"
 description = "Pont WireGuard (UDP) → Tor → WireGuard emballé dans du TCP"

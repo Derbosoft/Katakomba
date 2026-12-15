@@ -21,7 +21,8 @@ class SyntaxTest(unittest.TestCase):
 
     def test_syntaxe_bash(self):
         for nom in ("install.sh", "repair_network.sh", "katakomba-cli.sh",
-                    "uninstall.sh", "packaging/build-deb.sh",
+                    "uninstall.sh", "packaging/build-deb.sh", "packaging/build-pont.sh",
+                    "pont/conteneur/preparer.sh", "pont/conteneur/construire.sh",
                     "packaging/postinst", "packaging/prerm", "packaging/postrm",
                     "packer/image/katakomba-amorcage", "packer/actualiser-images.sh",
                     "packer/katakomba-image",
@@ -1642,6 +1643,107 @@ class PaquetImageTest(unittest.TestCase):
         self.assertIn('install -m 755 "$RACINE/packer/katakomba-image" "$I/usr/bin/katakomba-image"',
                       self.BUILD)
         self.assertIn('emballer "$I" "$RACINE/packaging/control-image.in"', self.BUILD)
+
+
+class PaquetPontTest(unittest.TestCase):
+    """Lot 3 de la v5.0 : paquet katakomba-pont, construit dans un conteneur
+    figé (packaging/build-pont.sh) : base par empreinte, paquets d'Ubuntu à
+    une date fixe, Rust et crates par empreintes, compilation sans réseau.
+    Construit, éprouvé (contrat, vrai tunnel) et installé par la CI : jobs
+    « Paquet .deb », « Pont livré », « Installation des paquets »."""
+
+    BUILD = (PAQ / "build-pont.sh").read_text()
+    CONTROL = (PAQ / "control-pont.in").read_text()
+    PREPARER = (ROOT / "pont/conteneur/preparer.sh").read_text()
+    CONSTRUIRE = (ROOT / "pont/conteneur/construire.sh").read_text()
+    DOCKERFILE = (ROOT / "pont/conteneur/Dockerfile").read_text()
+
+    def test_version_de_katakomba(self):
+        """Les quatre paquets d'une version portent le même numéro."""
+        from constants import VERSION
+        cargo = (ROOT / "pont/Cargo.toml").read_text()
+        self.assertRegex(cargo, rf'(?m)^version = "{re.escape(VERSION)}"$')
+        verrou = (ROOT / "pont/Cargo.lock").read_text()
+        self.assertIn(f'name = "katakomba-pont"\nversion = "{VERSION}"\n', verrou)
+        self.assertIn('if [ "$VC" != "$VERSION" ]', self.CONSTRUIRE)
+
+    def test_rust_de_rust_toolchain(self):
+        canal = re.search(r'(?m)^channel = "(.+)"$',
+                          (ROOT / "pont/rust-toolchain.toml").read_text()).group(1)
+        self.assertIn(f"RUST={canal}\n", self.PREPARER)
+        for composant in ("rustc", "rust-std", "cargo"):
+            self.assertRegex(self.PREPARER, rf"\[{composant}\]=[0-9a-f]{{64}}\n")
+        self.assertIn('sha256sum -c --strict', self.PREPARER)
+
+    def test_tout_est_fige(self):
+        self.assertRegex(self.DOCKERFILE,
+                         r"(?m)^FROM docker\.io/library/ubuntu:24\.04@sha256:[0-9a-f]{64}$")
+        self.assertRegex(self.PREPARER, r"(?m)^INSTANTANE=\d{8}T\d{6}Z$")
+        self.assertIn("URIs: https://snapshot.ubuntu.com/ubuntu/$INSTANTANE/", self.PREPARER)
+        self.assertIn("Check-Valid-Until: no", self.PREPARER)
+        # Aucune autre source : la liste d'origine est retirée.
+        self.assertIn("rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*", self.PREPARER)
+        # Les certificats de l'hôte sont prêtés, pas installés depuis l'archive
+        # du jour (un openssl non figé suivrait).
+        installe = self.PREPARER[self.PREPARER.index("apt-get install"):]
+        installe = installe[:installe.index("\n\n")]
+        self.assertNotIn("ca-certificates", installe)
+        self.assertIn('-v "$CERTIFICATS:/etc/ssl/certs/ca-certificates.crt:ro"', self.BUILD)
+        self.assertIn("cargo vendor --quiet --locked", self.PREPARER)
+
+    def test_compilation_sans_reseau(self):
+        self.assertIn("--network=none", self.BUILD)
+        self.assertIn('-v "$RACINE:/src:ro"', self.BUILD)
+        self.assertIn("--pull=never", self.BUILD)
+        self.assertIn("cargo build --release --locked --offline", self.CONSTRUIRE)
+        # L'image est refaite quand ce qui la définit change.
+        for f in ("Dockerfile", "preparer.sh", "rust-toolchain.toml", "Cargo.toml", "Cargo.lock"):
+            self.assertIn(f, self.BUILD[self.BUILD.index("EMPREINTE="):])
+
+    def test_binaire_la_ou_le_daemon_le_cherche(self):
+        # Lu dans le source : les essais redirigent daemon.core.PONT_BINAIRE.
+        chemin = re.search(r'(?m)^PONT_BINAIRE\s*=\s*Path\("([^"]+)"\)',
+                           (ROOT / "daemon/core.py").read_text()).group(1)
+        self.assertEqual(chemin, "/usr/libexec/katakomba/pont-wg")
+        self.assertIn(f'install -m 755 "$BINAIRE" "$P{chemin}"', self.CONSTRUIRE)
+
+    def test_controle(self):
+        self.assertIn("Package: katakomba-pont", self.CONTROL)
+        self.assertIn("Architecture: amd64", self.CONTROL)
+        self.assertIn("Depends: @DEPENDANCES@", self.CONTROL)
+        # Facultatif et indépendant : le daemon revient à pont_wg.py sans lui.
+        for champ in ("Conflicts:", "Replaces:", "Breaks:", "Pre-Depends:"):
+            self.assertNotIn(champ, self.CONTROL)
+        self.assertIn("dpkg-shlibdeps", self.CONSTRUIRE)
+        self.assertIn('-e "s|@DEPENDANCES@|$DEPENDANCES|"', self.CONSTRUIRE)
+
+    def test_licences_des_crates_livrees(self):
+        self.assertIn("-e normal,no-proc-macro", self.CONSTRUIRE)
+        self.assertIn('Aucun texte de licence dans la crate', self.CONSTRUIRE)
+
+    def test_reproductible_comme_les_autres(self):
+        self.assertIn('touch -h -d "@$SOURCE_DATE_EPOCH"', self.CONSTRUIRE)
+        self.assertIn("--root-owner-group", self.CONSTRUIRE)
+        self.assertNotIn("du -sk", self.CONSTRUIRE)
+        self.assertIn('MAINTAINER="${DEB_MAINTAINER:-Derbo '
+                      '<200386924+Derbosoft@users.noreply.github.com>}"', self.BUILD)
+        self.assertIn("-e VERSION -e MAINTAINER -e SOURCE_DATE_EPOCH", self.BUILD)
+
+    def test_ci_et_publication(self):
+        pub = (ROOT / ".github/workflows/publication.yml").read_text()
+        self.assertLess(pub.index("bash packaging/build-pont.sh"), pub.index("SHA256SUMS &&"))
+        ci = (ROOT / ".github/workflows/tests.yml").read_text()
+        repro = ci[ci.index("- name: Reproductibilité"):]
+        self.assertIn("bash packaging/build-pont.sh", repro[:repro.index("upload-artifact")])
+        livre = ci[ci.index("  pont-livre:"):ci.index("  paquet:")]
+        self.assertIn("needs: paquet", livre)
+        self.assertIn("KATAKOMBA_ESSAIS_LONGS", livre)
+        self.assertIn("tests.test_pont_contrat", livre)
+        self.assertIn("tests_noyau/lancer.sh -v -p test_wireguard.py", livre)
+        installation = ci[ci.index("  installation:"):]
+        self.assertIn("defaut_binaire(PONT_BINAIRE)", installation)
+        dependabot = (ROOT / ".github/dependabot.yml").read_text()
+        self.assertIn("package-ecosystem: cargo\n    directory: /pont", dependabot)
 
 
 class MotifsDuPontTest(unittest.TestCase):

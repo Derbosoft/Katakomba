@@ -10,3 +10,13 @@ updates:
       interval: monthly
     cooldown:
       default-days: 7
+
+  # Crates du pont compilé (pont/Cargo.lock).  Même rythme, même délai.  La
+  # base du conteneur de construction, elle, suit l'instantané d'Ubuntu et
+  # Rust (pont/conteneur/preparer.sh) : mise à jour à la main, d'un bloc.
+  - package-ecosystem: cargo
+    directory: /pont
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
