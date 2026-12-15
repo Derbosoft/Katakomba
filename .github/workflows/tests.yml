@@ -286,14 +286,13 @@ jobs:
           sudo apt-get install -y ./dist/katakomba-pont_*_amd64.deb
           /usr/libexec/katakomba/pont-wg -h | grep -q -- "--emballage"
           test "$(stat -c '%U %a' /usr/libexec/katakomba/pont-wg)" = "root 755"
-          cd /opt/katakomba
-          python3 -I -c '
+          (cd /opt/katakomba && python3 -I -c '
           import sys; sys.path.insert(0, "/opt/katakomba")
           from daemon.core import PONT_BINAIRE
           from daemon.wireguard import defaut_binaire
           raison = defaut_binaire(PONT_BINAIRE)
           print(PONT_BINAIRE, raison or "accepté")
-          sys.exit(1 if raison else 0)'
+          sys.exit(1 if raison else 0)')
           sudo apt-get purge -y katakomba-pont
           test ! -e /usr/libexec/katakomba
           dpkg-query -W -f='${Status}\n' katakomba | grep -q "install ok installed"
