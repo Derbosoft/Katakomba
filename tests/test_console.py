@@ -538,6 +538,9 @@ class WireGuardConsoleTest(Console):
         code, sortie, err = self.lancer("provider", "managed", "mullvad", "--stdin",
                                         entree="1234 5678 1234 5678\n")
         self.assertEqual(code, 0, err)
+        # v4.17.0 : le rappel de démarrage sortait deux fois.
+        self.assertEqual(sortie.count("katakomba start") + sortie.count("katakomba restart"),
+                         1, sortie)
         p = self.config()["providers"][0]
         self.assertEqual((p["name"], p["wg_auto"]["service"], p["ovpn_file"]),
                          ("mullvad", "mullvad", ""))

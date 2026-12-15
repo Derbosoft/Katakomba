@@ -1,11 +1,11 @@
 <p align="center"><img src="assets/katakomba-banniere.png" alt="Katakomba — Svb terra liberi" width="720"></p>
 
-# Katakomba — v4.16.0
+# Katakomba — v4.17.0
 
 ![Python](https://img.shields.io/badge/Python-3.8+-blue?logo=python)
 ![Platform](https://img.shields.io/badge/Platform-Ubuntu%20%7C%20Debian-orange?logo=linux)
 [![License](https://img.shields.io/badge/License-GPL--3.0-blue)](LICENSE)
-![Version](https://img.shields.io/badge/Version-4.16.0-blue)
+![Version](https://img.shields.io/badge/Version-4.17.0-blue)
 [![Tests](https://github.com/Derbosoft/Katakomba/actions/workflows/tests.yml/badge.svg)](https://github.com/Derbosoft/Katakomba/actions/workflows/tests.yml)
 [![Download](https://img.shields.io/github/v/release/Derbosoft/Katakomba?label=Download%20.deb&logo=debian)](https://github.com/Derbosoft/Katakomba/releases/latest)
 ![Systemd](https://img.shields.io/badge/Systemd-service-lightgrey?logo=linux)
@@ -594,6 +594,7 @@ katakomba/
 │   ├── test_session.py      ordre des transports, secours WireGuard → OpenVPN, quarantaines
 │   ├── test_wireguard.py    lecture des .conf, interface, pont, poignées de main
 │   ├── test_pont_wg.py      pont : trames TunSafe, TLS, udp-over-tcp, SOCKS
+│   ├── test_pont_contrat.py pont vu de l'extérieur, lancé comme par le daemon
 │   ├── test_vmess.py        VMess d'IVPN, comparé à des vecteurs de V2Ray
 │   ├── test_ivpn.py         API d'IVPN (sans réseau)
 │   ├── test_gestion_wg.py   WireGuard géré : places, renouvellement, faux services IVPN et Mullvad
@@ -607,7 +608,7 @@ katakomba/
 │   ├── test_polkit.py       règle polkit exécutée contre un faux polkit, invites
 │   ├── test_i18n.py         catalogues complets, choix de la langue, textes jamais figés
 │   ├── test_validation.py   listes blanches .ovpn / torrc
-│   ├── test_fuzz.py         fuzzing : .ovpn lu comme OpenVPN, .conf WireGuard, options poussées, torrc
+│   ├── test_fuzz.py         fuzzing : .ovpn lu comme OpenVPN, .conf WireGuard, options poussées, torrc, lecteurs du pont
 │   ├── test_adaptation.py   adaptation automatique des fichiers de fournisseur
 │   ├── test_scripts.py      syntaxe shell, unité systemd, cohérence des versions
 │   └── test_safety.py       garde-fou : la suite ne touche pas au système
@@ -1698,6 +1699,8 @@ Ce qui est couvert, au-delà des chemins nominaux :
 Plusieurs tests exercent aussi le système en **lecture seule** pour valider les parseurs contre la réalité plutôt que contre un échantillon figé (format de `/proc/net/dev`, sortie de `resolvectl status`).
 
 **Fuzzing (v3.13.0) :** `tests/test_fuzz.py` soumet des milliers d'entrées piégées, à graines fixes et sans dépendance, à tout ce qu'un tiers peut écrire : `.ovpn`, options poussées par le serveur VPN, torrc, réglages. La règle centrale : un `.ovpn` accepté ne doit contenir, **lu comme OpenVPN le lit**, aucune directive hors liste blanche. C'est ainsi qu'ont été trouvées les failles corrigées en v3.13.0 (fin de bloc, lignes de 255 octets, et un `tun-mtu ²` poussé par le serveur qui faisait lever une exception).
+
+**Le pont, vu de l'extérieur (v4.17.0) :** `tests/test_pont_contrat.py` lance `pont_wg.py` comme le daemon le lance, et n'observe que ce qui sort sur le réseau (faux proxy SOCKS5, faux serveurs Proton, IVPN et Mullvad écrits d'après les formats, pas d'après le pont) et dans le journal. Il vérifie le contrat dont dépend le daemon : options, lignes qu'il lit (« Écoute UDP », « Connecté », « Échec », « Connexion perdue »), connexion au premier paquet, attente qui double de 1 s jusqu'à 30 s puis revient à 1 s, paquets pris du seul port WireGuard, arrêt immédiat sur SIGTERM. Toute autre mise en œuvre du pont s'éprouve avec la même série : `KATAKOMBA_PONT=/chemin/du/pont bash run-tests.sh tests.test_pont_contrat`. Le fuzzer soumet aussi au pont ce qu'un relais de sortie Tor peut lui renvoyer : trames TunSafe et TLS, réponse HTTP et VMess, udp-over-tcp, réponse SOCKS. Le pont ne doit lever que les erreurs qu'il rattrape, et rendre ce que rend un modèle du format. Aucune des deux séries n'a trouvé de défaut dans le pont.
 
 **Vérifications sur vrai noyau (v3.13.0) :** `tests_noyau/` exécute le vrai daemon dans un espace réseau neuf (`unshare`), jamais celui de la machine, contre un second espace qui joue le routeur et Internet. Ce sont de vraies routes, de vraies règles iptables et de vraies connexions : routage effacé par systemd-networkd puis reposé, session SSH qui survit au tunnel (filtrage de chemin inverse strict compris), blocage hors tunnel (ce qui est refusé, ce qui passe, Tor seul autorisé), blocage IPv6. Le modèle de lecture du fuzzer y est confronté au vrai binaire OpenVPN. La CI les lance en root à chaque push ; en local, sans root :
 

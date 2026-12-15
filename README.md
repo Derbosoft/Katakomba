@@ -1,11 +1,11 @@
 <p align="center"><img src="assets/katakomba-banniere.png" alt="Katakomba — Svb terra liberi" width="720"></p>
 
-# Katakomba — v4.16.0
+# Katakomba — v4.17.0
 
 ![Python](https://img.shields.io/badge/Python-3.8+-blue?logo=python)
 ![Platform](https://img.shields.io/badge/Platform-Ubuntu%20%7C%20Debian-orange?logo=linux)
 [![License](https://img.shields.io/badge/License-GPL--3.0-blue)](LICENSE)
-![Version](https://img.shields.io/badge/Version-4.16.0-blue)
+![Version](https://img.shields.io/badge/Version-4.17.0-blue)
 [![Tests](https://github.com/Derbosoft/Katakomba/actions/workflows/tests.yml/badge.svg)](https://github.com/Derbosoft/Katakomba/actions/workflows/tests.yml)
 [![Download](https://img.shields.io/github/v/release/Derbosoft/Katakomba?label=Download%20.deb&logo=debian)](https://github.com/Derbosoft/Katakomba/releases/latest)
 ![Systemd](https://img.shields.io/badge/Systemd-service-lightgrey?logo=linux)
@@ -1647,6 +1647,8 @@ What is covered, beyond the happy paths:
 Several tests also exercise the system **read-only** to validate parsers against reality rather than a frozen sample (`/proc/net/dev` layout, `resolvectl status` output).
 
 **Fuzzing (v3.13.0):** `tests/test_fuzz.py` feeds thousands of booby-trapped inputs, with fixed seeds and no dependency, to everything a third party can write: `.ovpn`, options pushed by the VPN server, torrc, settings. The core rule: an accepted `.ovpn` must contain, **read the way OpenVPN reads it**, no directive outside the allowlist. That is how the flaws fixed in v3.13.0 were found (block end, 255-byte lines, and a server-pushed `tun-mtu ²` that raised an exception).
+
+**The bridge, seen from the outside (v4.17.0):** `tests/test_pont_contrat.py` starts `pont_wg.py` the way the daemon starts it, and only looks at what leaves on the network (a fake SOCKS5 proxy, fake Proton, IVPN and Mullvad servers written from the formats, not from the bridge) and at its log. It checks the contract the daemon relies on: options, the lines it reads (“Écoute UDP”, “Connecté”, “Échec”, “Connexion perdue”), connection on the first packet, a retry delay that doubles from 1 s up to 30 s and goes back to 1 s, packets taken only from the WireGuard port, immediate stop on SIGTERM. Any other implementation of the bridge can be tested with the same suite: `KATAKOMBA_PONT=/path/to/bridge bash run-tests.sh tests.test_pont_contrat`. The fuzzer also feeds the bridge what a Tor exit relay could send back: TunSafe and TLS frames, HTTP and VMess replies, udp-over-tcp, SOCKS replies. The bridge must raise only the errors it catches, and return what a model of the format returns. Neither suite found a fault in the bridge.
 
 **Real-kernel checks (v3.13.0):** `tests_noyau/` runs the real daemon in a fresh network namespace (`unshare`), never the machine's own, against a second namespace playing the router and the Internet. These are real routes, real iptables rules and real connections: routing removed by systemd-networkd and put back, an SSH session surviving the tunnel (strict reverse-path filtering included), the kill switch (what is rejected, what gets through, only Tor allowed), IPv6 blocking. The fuzzer's reading model is checked there against the real OpenVPN binary. The CI runs them as root on every push; locally, without root:
 

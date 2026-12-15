@@ -174,9 +174,12 @@ class AllerRetour(unittest.TestCase):
 
     def setUp(self):
         self.emb = FauxEmballage()
+        pret = threading.Event()
         self.pont = pont_wg.Pont("127.0.0.1:0", self.emb, "aucun",
-                                 journal=lambda m: None)
+                                 journal=lambda m: pret.set())
         threading.Thread(target=self.pont.monter, daemon=True).start()
+        # Fermé avant sa première ligne, monter() levait dans son fil.
+        self.assertTrue(pret.wait(5))
         self.wg = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.wg.bind(("127.0.0.1", 0))
         self.wg.settimeout(5)
@@ -247,6 +250,10 @@ class PortWireGuard(unittest.TestCase):
                                  journal=self.lignes.append,
                                  port_wg=self.wg.getsockname()[1])
         threading.Thread(target=self.pont.monter, daemon=True).start()
+        for _ in range(250):                         # « Écoute UDP » : prêt
+            if self.lignes:
+                break
+            threading.Event().wait(0.02)
 
     def tearDown(self):
         self.pont.arreter()
@@ -407,10 +414,12 @@ class MullvadAllerRetour(unittest.TestCase):
     def test_aller_retour(self):
         serveur = FauxTcp2Udp()
         self.addCleanup(serveur.fermer)
+        pret = threading.Event()
         pont = pont_wg.Pont("127.0.0.1:0", pont_wg.Mullvad(serveur.adresse),
-                            "aucun", journal=lambda m: None)
+                            "aucun", journal=lambda m: pret.set())
         threading.Thread(target=pont.monter, daemon=True).start()
         self.addCleanup(pont.arreter)
+        self.assertTrue(pret.wait(5))
         wg = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.addCleanup(wg.close)
         wg.settimeout(5)

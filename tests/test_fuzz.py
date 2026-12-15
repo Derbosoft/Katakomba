@@ -13,13 +13,28 @@ Le .conf est lu par le daemon en root.  Propriétés vérifiées sur des
 fichiers aléatoires : jamais d'exception ; aucun message ne recopie une
 valeur (clé privée en tête) ; un fichier accepté donne des réglages bien
 formés, et le fichier que le daemon remet à wg n'en contient pas d'autres —
-ni script, ni adresse autre que le pont local."""
+ni script, ni adresse autre que le pont local.
+
+Le pont WireGuard → Tor (pont_wg.py) lit ce que renvoie un serveur à travers
+un relais de sortie Tor, qui peut l'écrire à sa guise : trames TunSafe et TLS
+(Proton), réponse HTTP et en-tête VMess (IVPN), tailles d'udp-over-tcp
+(Mullvad), réponse du proxy SOCKS.  Propriétés : un lecteur ne lève que ce
+que le pont rattrape (sinon le fil meurt et une trace de plusieurs lignes
+part au journal que lit le daemon) ; il rend ce que rend un modèle écrit
+d'après le format ; il ne lit pas au-delà de ses limites."""
 
 import base64
 import ipaddress
+import os
 import random
+import socket
+import ssl
+import struct
+import tempfile
+import threading
 import unittest
 
+import pont_wg
 import validation
 from validation import (OVPN_AUTORISEES, OVPN_BLOCS, _RAISONS, _TORRC_RAISONS,
                         analyser_ovpn, analyser_push, analyser_torrc, analyser_wg,
@@ -482,6 +497,320 @@ class ReglagesFuzzTest(unittest.TestCase):
             if validation.composant_sur(saisie):
                 self.assertNotIn("/", saisie)
                 self.assertNotIn(saisie, (".", ".."))
+
+
+# ── Pont WireGuard → Tor ─────────────────────────────────────────────────────
+
+DESCENTE = (OSError, pont_wg.ErreurPont, struct.error)   # rattrapé par Pont._descendre
+OUVERTURE = (OSError, pont_wg.ErreurPont)                # rattrapé par Pont._connexion
+
+
+class _FauxFlux:
+    """Le côté réseau : rend les octets par morceaux de taille aléatoire,
+    puis b"" (fin de connexion).  Garde ce qu'on lui envoie."""
+
+    def __init__(self, donnees: bytes, rng):
+        self.donnees, self.pos, self.rng = donnees, 0, rng
+        self.envoye = bytearray()
+
+    def recv(self, n):
+        k = min(n, self.rng.randint(1, 64))
+        m = self.donnees[self.pos:self.pos + k]
+        self.pos += len(m)
+        return m
+
+    def sendall(self, d):
+        self.envoye += d
+
+    def close(self):
+        pass
+
+
+def _tous(recevoir, attendues=DESCENTE) -> list:
+    """Les paquets lus jusqu'à la première erreur, qui doit être attendue :
+    toute autre exception remonte et fait échouer l'essai."""
+    paquets = []
+    try:
+        while True:
+            paquets.append(recevoir())
+    except attendues:
+        return paquets
+
+
+def _octets(rng, n):
+    return bytes(rng.getrandbits(8) for _ in range(n))
+
+
+def flux_tunsafe(rng) -> bytes:
+    """Trames TunSafe valides et invalides, mêlées : normales (paquet de
+    données WireGuard ou non), « données » (en-tête retiré), types 0b01 et
+    0b11, taille nulle, octets bruts, fin tronquée."""
+    flux = b""
+    for _ in range(rng.randint(0, 12)):
+        tirage = rng.random()
+        if tirage < 0.35:
+            if rng.random() < 0.6:
+                # Paquet de données ; compteur parfois au bord de 2**64.
+                compteur = rng.choice((rng.getrandbits(64), 2 ** 64 - 1, 2 ** 64 - 2))
+                corps = (b"\x04\x00\x00\x00" + _octets(rng, 4)
+                         + compteur.to_bytes(8, "little") + _octets(rng, rng.randint(0, 28)))
+            else:
+                corps = _octets(rng, rng.randint(1, 40))
+            flux += struct.pack(">H", len(corps)) + corps
+        elif tirage < 0.65:
+            corps = _octets(rng, rng.randint(1, 40))
+            flux += struct.pack(">H", 0b10 << 14 | len(corps)) + corps
+        elif tirage < 0.75:
+            corps = _octets(rng, rng.randint(0, 20))
+            flux += struct.pack(">H", rng.choice((0b01, 0b11)) << 14 | len(corps)) + corps
+        elif tirage < 0.8:
+            flux += rng.choice((b"\x00\x00", b"\x80\x00"))
+        elif tirage < 0.9:
+            flux += _octets(rng, rng.randint(1, 6))
+        else:
+            flux += struct.pack(">H", rng.choice((0, 0b10 << 14)) | rng.randint(1, 0x3FFF))
+    return flux[:rng.randint(0, len(flux))] if rng.random() < 0.3 else flux
+
+
+def modele_tunsafe(flux: bytes) -> list:
+    """Lecture TunSafe (network_common.cpp), écrite sans le code du pont : les
+    paquets rendus avant la première trame invalide ou incomplète."""
+    paquets, pos, prefixe, compteur = [], 0, bytes(8), 0
+    while pos + 2 <= len(flux):
+        entete = flux[pos] << 8 | flux[pos + 1]
+        genre, taille = entete >> 14, entete & 0x3FFF
+        pos += 2
+        if taille == 0 or genre in (0b01, 0b11) or pos + taille > len(flux):
+            break
+        corps = flux[pos:pos + taille]
+        pos += taille
+        if genre == 0b00:
+            if taille >= 16 and corps[:4] == b"\x04\x00\x00\x00":
+                prefixe, compteur = corps[:8], int.from_bytes(corps[8:16], "little")
+            paquets.append(corps)
+        else:
+            compteur = (compteur + 1) % 2 ** 64
+            paquets.append(prefixe + compteur.to_bytes(8, "little") + corps)
+    return paquets
+
+
+def modele_udp_tcp(flux: bytes) -> list:
+    """udp-over-tcp (forward_traffic.rs) : taille sur 2 octets, puis le
+    datagramme ; un datagramme vide est relayé, le pont l'ignore."""
+    paquets, pos = [], 0
+    while pos + 2 <= len(flux):
+        taille = flux[pos] << 8 | flux[pos + 1]
+        if pos + 2 + taille > len(flux):
+            break
+        if taille:
+            paquets.append(flux[pos + 2:pos + 2 + taille])
+        pos += 2 + taille
+    return paquets
+
+
+def entete_http_aleatoire(rng) -> bytes:
+    lignes = [rng.choice((b"HTTP/1.1 200 OK", b"HTTP/1.1 404 Not Found", b"HTTP/1.0 200",
+                          b"200", b"HTTP/1.1 2000 x", b"", b"HTTP/1.1  200  OK",
+                          _octets(rng, rng.randint(0, 30))))]
+    for _ in range(rng.randint(0, 5)):
+        lignes.append(rng.choice((b"Content-Type: text/plain", b"X: " + b"y" * rng.randint(0, 3000),
+                                  _octets(rng, rng.randint(0, 40)), b"\n", b"\r")))
+    texte = b"\r\n".join(lignes) + rng.choice((b"\r\n\r\n", b"\r\n", b"\n\n", b""))
+    if rng.random() < 0.1:
+        texte = b"A" * rng.randint(8000, 8300) + b"\r\n\r\n"
+    return texte + _octets(rng, rng.randint(0, 10))
+
+
+def modele_http(flux: bytes) -> bool:
+    """Vrai si le pont doit accepter : la ligne vide arrive dans les
+    HTTP_ENTETE_MAX + 1 premiers octets et le statut contient « 200 »."""
+    fin = flux.find(b"\r\n\r\n")
+    if fin < 0 or fin + 4 > pont_wg.HTTP_ENTETE_MAX + 1:
+        return False
+    statut = flux[:fin + 4].split(b"\r\n", 1)[0]
+    return b" 200 " in statut + b" "
+
+
+class PontFuzzTest(unittest.TestCase):
+
+    def test_trames_tunsafe(self):
+        for graine in GRAINES:
+            rng = random.Random(2000 + graine)
+            for _ in range(PAR_GRAINE):
+                flux = flux_tunsafe(rng)
+                lecteur = pont_wg.Lecteur(pont_wg.lecture_exacte(_FauxFlux(flux, rng)))
+                self.assertEqual(_tous(lecteur.paquet), modele_tunsafe(flux), flux.hex())
+
+    def test_udp_sur_tcp(self):
+        for graine in GRAINES:
+            rng = random.Random(3000 + graine)
+            for _ in range(PAR_GRAINE):
+                flux = b""
+                for _ in range(rng.randint(0, 8)):
+                    corps = _octets(rng, rng.choice((0, 1, rng.randint(2, 60))))
+                    flux += struct.pack(">H", len(corps)) + corps
+                if rng.random() < 0.3:
+                    flux = flux[:rng.randint(0, len(flux))]
+                if rng.random() < 0.2:
+                    flux += _octets(rng, rng.randint(1, 4))
+                liaison = pont_wg.LiaisonUdpTcp(_FauxFlux(flux, rng))
+                self.assertEqual(_tous(liaison.recevoir), modele_udp_tcp(flux), flux.hex())
+
+    def test_entete_http(self):
+        for graine in GRAINES:
+            rng = random.Random(4000 + graine)
+            for _ in range(PAR_GRAINE // 4):
+                flux = entete_http_aleatoire(rng)
+                source = _FauxFlux(flux, rng)
+                try:
+                    pont_wg.lire_entete_http(pont_wg.lecture_exacte(source))
+                    accepte = True
+                except pont_wg.ErreurPont:
+                    accepte = False
+                self.assertEqual(accepte, modele_http(flux), flux[:200])
+                self.assertLessEqual(source.pos, pont_wg.HTTP_ENTETE_MAX + 1)
+
+    def test_tls_du_serveur(self):
+        """Ce qu'un relais de sortie renvoie au ClientHello : OpenSSL ne doit
+        lever qu'une erreur que le pont rattrape (ssl.SSLError est un OSError)."""
+        contexte = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        contexte.check_hostname = False
+        contexte.verify_mode = ssl.CERT_NONE
+        rng = random.Random(5000)
+        for _ in range(600):
+            tirage = rng.random()
+            if tirage < 0.4:
+                corps = _octets(rng, rng.randint(0, 300))
+                flux = bytes([rng.choice((0x14, 0x15, 0x16, 0x17)), 3, rng.choice((1, 3, 4))]) \
+                    + struct.pack(">H", rng.choice((len(corps), rng.randint(0, 0x4800)))) + corps
+            elif tirage < 0.6:
+                flux = b"\x16\x03\x03" + struct.pack(">H", 4 + 40) + b"\x02\x00\x00\x28" \
+                    + _octets(rng, 40)
+            else:
+                flux = _octets(rng, rng.randint(0, 400))
+            source = _FauxFlux(flux, rng)
+            with self.assertRaises(OUVERTURE):
+                pont_wg.TLSMemoire(source, contexte, "github.com")
+            self.assertTrue(source.envoye.startswith(b"\x16\x03"), "ClientHello")
+
+    def test_reponse_socks(self):
+        """La réponse du proxy : seules des erreurs rattrapées ; une réponse
+        bien formée laisse le flux exactement après l'adresse liée."""
+        with tempfile.TemporaryDirectory() as dossier:
+            chemin = os.path.join(dossier, "socks")
+            ecoute = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            ecoute.bind(chemin)
+            ecoute.listen(8)
+            self.addCleanup(ecoute.close)
+            rng = random.Random(6000)
+            reponses = []
+            for _ in range(300):
+                genre = rng.choice((1, 3, 4))
+                adresse = {1: _octets(rng, 4), 4: _octets(rng, 16)}.get(genre)
+                if adresse is None:
+                    nom = _octets(rng, rng.randint(0, 40))
+                    adresse = bytes([len(nom)]) + nom
+                bonne = b"\x05\x00" + b"\x05\x00\x00" + bytes([genre]) + adresse \
+                    + _octets(rng, 2)
+                tirage = rng.random()
+                if tirage < 0.4:
+                    reponses.append((bonne + b"SUITE", True))
+                elif tirage < 0.7:
+                    coupe = bytearray(bonne)
+                    for _ in range(rng.randint(1, 3)):
+                        coupe[rng.randrange(len(coupe))] = rng.getrandbits(8)
+                    reponses.append((bytes(coupe)[:rng.randint(0, len(coupe))], False))
+                else:
+                    reponses.append((_octets(rng, rng.randint(0, 30)), False))
+
+            def servir():
+                for reponse, _ in reponses:
+                    c, _ = ecoute.accept()
+                    with c:
+                        c.settimeout(5)
+                        try:
+                            c.recv(3)
+                            c.sendall(reponse)
+                            c.shutdown(socket.SHUT_WR)
+                            c.recv(64)
+                        except OSError:
+                            pass
+            fil = threading.Thread(target=servir, daemon=True)
+            fil.start()
+            for reponse, bonne in reponses:
+                try:
+                    s = pont_wg.ouvrir_socks("unix:" + chemin, "185.65.134.82", 443)
+                except OUVERTURE:
+                    self.assertFalse(bonne, reponse.hex())
+                    continue
+                with s:
+                    if bonne:
+                        self.assertEqual(pont_wg.lecture_exacte(s)(5), b"SUITE")
+            fil.join(10)
+
+    def test_journal_sur_une_ligne(self):
+        """Tout message, quel qu'en soit le texte (statut HTTP cité, erreur
+        d'OpenSSL…), donne une seule ligne imprimable, encodable en UTF-8."""
+        lignes = []
+        pont = pont_wg.Pont("127.0.0.1:0", None, "aucun", journal=lignes.append)
+        self.addCleanup(pont.udp.close)
+        rng = random.Random(7000)
+        reserve = "aZé 200\n\r\t\x00\x1b\x7f\x85  \x1c\x1d\x1e‎\ud800﻿Connecté"
+        for _ in range(3000):
+            message = "".join(rng.choice(reserve) if rng.random() < 0.8
+                              else chr(rng.randint(0, 0x10FFFF)) for _ in range(rng.randint(0, 30)))
+            pont.journal(message)
+            ligne = lignes[-1]
+            self.assertLessEqual(len(ligne.splitlines()), 1, repr(message))
+            self.assertTrue(ligne.isprintable(), repr(ligne))
+            ligne.encode("utf-8")
+
+
+try:
+    from tests.test_vmess import AESGCM, UUID, ServeurVMess
+except ImportError:                                    # pragma: no cover
+    AESGCM = None
+
+
+@unittest.skipIf(AESGCM is None, "python3-cryptography absent")
+class VMessFuzzTest(unittest.TestCase):
+    """Réponse du serveur V2Ray : en-tête HTTP, en-tête de réponse AEAD, puis
+    morceaux.  Une réponse intacte rend le paquet ; tout octet changé dans la
+    partie chiffrée est refusé (c'est le rôle de l'AEAD)."""
+
+    def test_reponses_alterees(self):
+        rng = random.Random(8000)
+        for _ in range(400):
+            alea = lambda n: _octets(rng, n)          # noqa: E731
+            session = pont_wg.SessionVMess(UUID, "95.211.198.167:15351", alea=alea)
+            requete = ServeurVMess().ouvrir_entete(
+                pont_wg.lecture_exacte(_FauxFlux(session.entete(), rng)))
+            http = b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n"
+            aead = ServeurVMess.reponse(requete)
+            paquet = _octets(rng, rng.randint(1, 80))
+            intacte = http + aead + struct.pack(">H", len(paquet)) + paquet
+            tirage = rng.random()
+            if tirage < 0.2:
+                flux, attendu = intacte, [paquet]
+            elif tirage < 0.6:
+                i = len(http) + rng.randrange(len(aead))
+                flux = bytearray(intacte)
+                flux[i] ^= 1 << rng.randrange(8)
+                flux, attendu = bytes(flux), []
+            elif tirage < 0.7:
+                flux, attendu = intacte[:rng.randrange(len(intacte))], None
+            elif tirage < 0.8:
+                # Chiffrée correctement, mais pas pour cette requête.
+                autre = dict(requete, v=(requete["v"] + rng.randint(1, 255)) % 256)
+                flux, attendu = http + ServeurVMess.reponse(autre) + intacte[len(http) + len(aead):], []
+            else:
+                flux, attendu = http + _octets(rng, rng.randint(0, 80)), []
+            liaison = pont_wg.LiaisonVMess(_FauxFlux(flux, rng), session)
+            recus = _tous(liaison.recevoir)
+            if attendu is None:
+                self.assertEqual(recus, [])
+            else:
+                self.assertEqual(recus, attendu, flux.hex())
 
 
 if __name__ == "__main__":

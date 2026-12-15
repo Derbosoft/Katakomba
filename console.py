@@ -309,8 +309,7 @@ def fournisseur(action: str, args: list):
                 "WireGuard géré, {n} compte(s).").format(
             nom=nom, rang=len(fournisseurs), service=modele.SERVICES_GERES[service],
             n=len(numeros)))
-        _enregistrer(config)
-        _rappel_demarrage()
+        _enregistrer(config)                  # rappelle aussi le démarrage
         return
     raise Erreur(_("Action inconnue : {action}").format(action=action))
 
