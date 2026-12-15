@@ -76,6 +76,11 @@ class StatusMixin:
             # WireGuard géré (v4.2.0) : fournisseur, numéro du compte qui
             # porte la session de ce PC, date de la clé ; vide sinon.
             "wg_managed":     self._wg_gere_statut(),
+            # Pont du tunnel WireGuard (v4.18.0) : « compile » (paquet
+            # katakomba-pont) ou « python » (pont_wg.py) ; et pourquoi le pont
+            # compilé installé n'est pas pris : « refuse », « muet », « arret ».
+            "bridge":         self._pont_genre if self._transport == "wireguard" else "",
+            "bridge_fallback": self._pont_secours,
             # Tous les fournisseurs gérés, même hors de l'étape en cours
             # (v4.5.0) : fin de numéro de compte, appareil, échéance.
             "wg_accounts":    self._wg_comptes_statut(),

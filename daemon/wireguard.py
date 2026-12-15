@@ -22,16 +22,24 @@ changer de .conf, c'est aussi changer de serveur.
 
 Le tunnel est déclaré actif à la première poignée de main WireGuard réussie,
 et mort quand le pont s'arrête ou que les poignées de main cessent.
+
+Deux ponts tiennent le même contrat (tests/test_pont_contrat.py) : pont_wg.py,
+et le pont compilé du paquet katakomba-pont (v5.0), pris quand il est
+installé.  Un pont compilé suspect (fichier modifiable par un autre que
+root), muet au démarrage ou arrêté de lui-même cède la place à pont_wg.py :
+il ne doit jamais coûter le tunnel.
 """
 
 import os
+import stat
 import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 from .core import (
-    _run, _read_regular, _write_private, PONT_ECOUTE, PONT_PATTERN, PONT_SONDE,
+    _run, _read_regular, _write_private, PONT_BINAIRE, PONT_ECOUTE, PONT_PATTERN, PONT_SONDE,
     SCRIPT_DIR, TUN_SONDE, WG_CONF_RUN, WG_CONF_SONDE, WG_MTU_DEFAUT,
     WG_PORT, WG_PORT_SONDE,
 )
@@ -46,6 +54,51 @@ POIGNEE_DELAI = 90
 POIGNEE_PERIMEE = 200
 PONT_PRET_DELAI = 3     # s pour que le pont écoute avant de lever l'interface
 SONDE_DELAI = 60        # s pour la poignée de main d'une sonde
+# Propriétaire exigé du pont compilé et de ses dossiers, et dernier dossier
+# contrôlé en remontant : modifiables par les essais.
+PONT_UID = 0
+PONT_RACINE = Path("/")
+
+
+def defaut_binaire(chemin: Path, uid=None, racine=None) -> str:
+    """Pourquoi ce pont compilé ne doit pas être lancé, "" s'il peut l'être.
+
+    Le daemon, root, le lance (sous un compte sans droit, mais c'est par lui
+    que passe le tunnel) : le fichier et chaque dossier jusqu'à la racine
+    doivent appartenir à root et n'être modifiables que par lui, sinon un
+    autre compte pourrait le remplacer.  Un lien symbolique est refusé."""
+    uid = PONT_UID if uid is None else uid
+    racine = PONT_RACINE if racine is None else racine
+    try:
+        st = os.lstat(chemin)
+    except OSError as e:
+        return f"illisible ({e.strerror})"
+    if not stat.S_ISREG(st.st_mode):
+        return "pas un fichier ordinaire"
+    if not st.st_mode & stat.S_IXOTH:
+        return "non exécutable par le compte du pont"
+    for p in (chemin, *chemin.parents):
+        try:
+            st = os.lstat(p)
+        except OSError as e:
+            return f"{p} illisible ({e.strerror})"
+        if st.st_uid != uid:
+            return f"{p} n'appartient pas à root"
+        if st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+            return f"{p} modifiable par un autre compte que root"
+        if p == racine:
+            break
+    return ""
+
+
+def _signature(chemin: Path):
+    """Ce qui change quand le fichier est remplacé, modifié, ou que ses
+    droits changent (ctime)."""
+    try:
+        st = os.lstat(chemin)
+    except OSError:
+        return None
+    return st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size
 
 
 class WireGuardMixin:
@@ -185,28 +238,97 @@ class WireGuardMixin:
                 return "interface"
         return ""
 
-    def _lancer_pont(self, reglages: dict, uid: int, gid: int, sonde=False):
-        """Le pont, sans aucun droit.  Ses arguments ne contiennent rien de
-        secret (l'identifiant VMess d'IVPN est public, le même pour tous)."""
+    def _binaire_pont(self):
+        """Le pont compilé à lancer, ou None : absent, refusé (journalisé une
+        fois par version du fichier), ou écarté après un échec."""
+        if not PONT_BINAIRE.exists() and not PONT_BINAIRE.is_symlink():
+            self._pont_secours = ""
+            return None
+        signature = _signature(PONT_BINAIRE)
+        if self._pont_ecarte is not None and self._pont_ecarte == signature:
+            return None
+        defaut = defaut_binaire(PONT_BINAIRE)
+        if defaut:
+            # Journalisé une fois : la signature arrête les appels suivants.
+            self._log(f"Pont compilé {PONT_BINAIRE} refusé : {defaut}. "
+                      "pont_wg.py le remplace.", "WARN")
+            self._pont_ecarte, self._pont_secours = signature, "refuse"
+            return None
+        self._pont_secours = ""
+        return PONT_BINAIRE
+
+    def _ecarter_binaire(self, raison: str, message: str):
+        """Le pont compilé a failli : pont_wg.py jusqu'à ce que le fichier
+        change (mise à jour du paquet) ou que le service redémarre."""
+        self._pont_ecarte = _signature(PONT_BINAIRE)
+        self._pont_secours = raison
+        self._log(f"Pont compilé {message} : pont_wg.py le remplace jusqu'à sa "
+                  "mise à jour ou au redémarrage du service.", "WARN")
+
+    def _demarrer_pont(self, reglages: dict, uid: int, gid: int, sonde=False):
+        """Lance le pont et attend qu'il écoute (PONT_PRET_DELAI).  Le pont
+        compilé qui ne dit pas « Écoute UDP » à temps cède la place à
+        pont_wg.py."""
+        binaire = self._binaire_pont()
+        if binaire is not None:
+            try:
+                proc = self._lancer_pont(reglages, uid, gid, sonde, binaire)
+            except OSError as e:
+                self._ecarter_binaire("muet", f"impossible à lancer ({e.strerror})")
+                binaire = None
+        if binaire is not None:
+            (self._sonde_pret if sonde else self._pont_pret).wait(PONT_PRET_DELAI)
+            if not (self._sonde_ecoute if sonde else self._pont_ecoute).is_set():
+                code = proc.poll()
+                self._arreter_pont(proc)
+                self._ecarter_binaire("muet", (
+                    f"muet au démarrage (pas d'« Écoute UDP » en {PONT_PRET_DELAI} s)"
+                    if code is None else f"arrêté au démarrage (code de sortie {code})"))
+                binaire = None
+        if binaire is None:
+            proc = self._lancer_pont(reglages, uid, gid, sonde, None)
+            (self._sonde_pret if sonde else self._pont_pret).wait(PONT_PRET_DELAI)
+        if not sonde:
+            self._pont_genre = "python" if binaire is None else "compile"
+        return proc
+
+    def _pont_mort_seul(self, proc):
+        """Le pont du tunnel s'est arrêté sans qu'on le lui demande.  Le pont
+        compilé n'a aucune raison de le faire : il est écarté."""
+        code = proc.poll()
+        if self._pont_genre == "compile" and code not in (None, 0):
+            self._ecarter_binaire("arret", f"arrêté de lui-même (code de sortie {code})")
+
+    def _lancer_pont(self, reglages: dict, uid: int, gid: int, sonde=False,
+                     binaire=None):
+        """Le pont, sans aucun droit : `binaire`, le pont compilé, ou
+        pont_wg.py si None.  Ses arguments ne contiennent rien de secret
+        (l'identifiant VMess d'IVPN est public, le même pour tous)."""
         ecoute = PONT_SONDE if sonde else PONT_ECOUTE
-        cmd = [sys.executable, "-I", str(SCRIPT_DIR / "pont_wg.py"),
-               "--emballage", reglages["emballage"],
+        cmd = ([str(binaire)] if binaire is not None
+               else [sys.executable, "-I", str(SCRIPT_DIR / "pont_wg.py")])
+        cmd += ["--emballage", reglages["emballage"],
                "--serveur",   reglages["serveur"],
                "--socks",     "127.0.0.1:9050",
                "--ecoute",    ecoute,
                "--wireguard", str(WG_PORT_SONDE if sonde else WG_PORT)]
         if reglages["emballage"] == "ivpn":
             cmd += ["--cible", reglages["cible"], "--uuid", reglages["uuid"]]
+        # errors="replace" : un octet hors UTF-8 ne doit pas tuer la lecture
+        # du journal (le contrat l'interdit, mais le daemon ne s'y fie pas).
         proc = subprocess.Popen(
             cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            encoding="utf-8", errors="replace",
             user=uid, group=gid, extra_groups=[], cwd="/",
             env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"})
-        pret = threading.Event()
+        if not sonde:
+            self.pont_process = proc
+        pret, ecoute = threading.Event(), threading.Event()
         if sonde:
-            self._sonde_pret = pret
+            self._sonde_pret, self._sonde_ecoute = pret, ecoute
         else:
-            self._pont_pret = pret
-        threading.Thread(target=self._journal_pont, args=(proc, pret, sonde),
+            self._pont_pret, self._pont_ecoute = pret, ecoute
+        threading.Thread(target=self._journal_pont, args=(proc, pret, sonde, ecoute),
                          daemon=True).start()
         return proc
 
@@ -219,7 +341,7 @@ class WireGuardMixin:
             except Exception:
                 proc.kill()
 
-    def _journal_pont(self, proc, pret, sonde=False):
+    def _journal_pont(self, proc, pret, sonde=False, ecoute=None):
         for ligne in proc.stdout:
             ligne = ligne.strip()
             # Le pont horodate ses lignes ; le journal du daemon aussi.
@@ -227,6 +349,8 @@ class WireGuardMixin:
                 ligne = ligne[9:]
             if ligne:
                 if ligne.startswith("Écoute UDP"):
+                    if ecoute is not None:
+                        ecoute.set()
                     pret.set()
                 # Reprise du pont sous un tunnel déjà monté : nouveau circuit
                 # Tor.  Un premier « Connecté » précède toujours le montage.
@@ -259,8 +383,7 @@ class WireGuardMixin:
         cas ; la clé privée ne fait que passer, comme pour un vrai tunnel."""
         proc = None
         try:
-            proc = self._lancer_pont(reglages, uid, gid, sonde=True)
-            self._sonde_pret.wait(PONT_PRET_DELAI)
+            proc = self._demarrer_pont(reglages, uid, gid, sonde=True)
             if self._configurer_wg(reglages, sonde=True):
                 return False
             for _ in range(SONDE_DELAI):
@@ -313,11 +436,10 @@ class WireGuardMixin:
         # l'interface levée, et n'en renvoie une que 5 s plus tard si personne
         # n'écoutait.  Le pont garde ce paquet le temps d'ouvrir la connexion.
         try:
-            proc = self.pont_process = self._lancer_pont(reglages, uid, gid)
+            proc = self._demarrer_pont(reglages, uid, gid)
         except OSError as e:
             self._log(f"Pont WireGuard impossible à lancer : {e}", "ERROR")
             return "interface"
-        self._pont_pret.wait(PONT_PRET_DELAI)
         issue = self._configurer_wg(reglages)
         if issue:
             self._arreter_pont(proc)
@@ -349,6 +471,8 @@ class WireGuardMixin:
             self._tunnel_down_at = time.time()
             if not self._reconnect_reason:
                 self._reconnect_reason = "connexion VPN interrompue"
+        if proc.poll() is not None and not (self._stop_vpn or self._stop_flag):
+            self._pont_mort_seul(proc)
         self._arreter_pont(proc)
         self._tunnel_up = False
         self._revert_vpn_dns()

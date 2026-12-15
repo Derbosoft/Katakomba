@@ -440,7 +440,7 @@ PYEOF
                 echo "  Tor        : inactif"
             fi
             if pgrep -f -- "^openvpn .*katakomba(-vpn)?/auth" &>/dev/null \
-                    || pgrep -f -- "pont_wg\.py .*--ecoute 127\.0\.0\.1:51871" &>/dev/null; then
+                    || pgrep -f -- "(pont_wg\.py|katakomba/pont-wg) .*--ecoute 127\.0\.0\.1:51871" &>/dev/null; then
                 if ip link show tun-katakomba up 2>/dev/null | grep -q .; then
                     echo "  VPN        : actif  (tun-katakomba UP)"
                 else
@@ -637,6 +637,24 @@ if st:
              + (_(" — prochain essai dans {duree}").format(
                  duree=duree(max(0, secours["next_try"] - int(time.time()))))
                 if secours.get("next_try") else ""))
+    # Pont WireGuard → Tor (v4.18.0) : le compilé (paquet katakomba-pont)
+    # quand il est installé, sinon pont_wg.py.
+    pont = st.get("bridge", "")
+    if pont == "compile":
+        rc, version = sh("dpkg-query", "-W", "-f", "${Version}", "katakomba-pont")
+        note(OK, _("Pont WireGuard"), _("compilé (katakomba-pont {version})").format(
+            version=version.strip() if rc == 0 and version.strip() else "?"))
+    elif pont:
+        pourquoi = {
+            "refuse": _("pont compilé refusé : droits ou nature du fichier"),
+            "muet": _("le pont compilé n'a pas démarré"),
+            "arret": _("le pont compilé s'est arrêté de lui-même"),
+        }.get(st.get("bridge_fallback", ""))
+        if pourquoi:
+            note(WARN, _("Pont WireGuard"),
+                 _("pont_wg.py — {raison} (voir le journal du service)").format(raison=pourquoi))
+        else:
+            note(OK, _("Pont WireGuard"), "pont_wg.py")
     for c in st.get("wg_accounts") or []:
         fin = c.get("expires", 0)
         titre = _("Compte {fournisseur}").format(fournisseur=c.get("provider", "?"))

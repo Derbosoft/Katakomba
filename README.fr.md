@@ -1,11 +1,11 @@
 <p align="center"><img src="assets/katakomba-banniere.png" alt="Katakomba — Svb terra liberi" width="720"></p>
 
-# Katakomba — v4.17.0
+# Katakomba — v4.18.0
 
 ![Python](https://img.shields.io/badge/Python-3.8+-blue?logo=python)
 ![Platform](https://img.shields.io/badge/Platform-Ubuntu%20%7C%20Debian-orange?logo=linux)
 [![License](https://img.shields.io/badge/License-GPL--3.0-blue)](LICENSE)
-![Version](https://img.shields.io/badge/Version-4.17.0-blue)
+![Version](https://img.shields.io/badge/Version-4.18.0-blue)
 [![Tests](https://github.com/Derbosoft/Katakomba/actions/workflows/tests.yml/badge.svg)](https://github.com/Derbosoft/Katakomba/actions/workflows/tests.yml)
 [![Download](https://img.shields.io/github/v/release/Derbosoft/Katakomba?label=Download%20.deb&logo=debian)](https://github.com/Derbosoft/Katakomba/releases/latest)
 ![Systemd](https://img.shields.io/badge/Systemd-service-lightgrey?logo=linux)
@@ -395,6 +395,8 @@ interface WireGuard (noyau, tun-katakomba) ──UDP──► pont, 127.0.0.1:51
 ```
 
 Rien de ce qui entoure WireGuard n'est chiffré ni vérifié par le pont : ce n'est qu'un moyen de passer. L'authentification et le chiffrement, c'est WireGuard qui les assure, de bout en bout.
+
+**Pont compilé** *(v4.18.0, préparation de la v5.0)* : un pont compilé, livré à part dans le paquet `katakomba-pont`, prendra la place de `pont_wg.py` quand il est installé (`/usr/libexec/katakomba/pont-wg`). Il tient le même contrat, vérifié par la même série d'essais (`tests/test_pont_contrat.py`). Le daemon ne le lance que si le fichier et ses dossiers appartiennent à root et ne sont modifiables que par lui. Un pont compilé refusé, muet au démarrage ou arrêté de lui-même cède la place à `pont_wg.py`, jusqu'à sa mise à jour ou au redémarrage du service : il ne coûte jamais le tunnel. `katakomba doctor` indique quel pont porte le tunnel, et pourquoi ce n'est pas le pont compilé quand il est installé. Pour revenir à `pont_wg.py`, il suffira de désinstaller `katakomba-pont`.
 
 ### Fournisseurs et emballages
 

@@ -74,6 +74,8 @@ _REDIRECTIONS = {
     "BLOCAGE_PERMANENT":  _STATE / "blocage-permanent",
     "MODE_PASSERELLE":    _STATE / "passerelle",
     "HOOK_RESERVATION":   _BAC_A_SABLE / "hooks" / "reserver-compte",
+    # Pont compilé (v4.18.0) : celui de la machine ne doit pas être lancé.
+    "PONT_BINAIRE":       _BAC_A_SABLE / "libexec" / "pont-wg",
 }
 for _m in RUN_MODULES:
     for _nom, _chemin in _REDIRECTIONS.items():

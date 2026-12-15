@@ -44,6 +44,9 @@ PONT_ECOUTE       = "127.0.0.1:51871"
 # un second pont, à côté du tunnel en service, qui n'en voit rien.
 PONT_SONDE        = "127.0.0.1:51872"
 WG_CONF_SONDE     = Path("/etc/wireguard") / "katakomba-sonde.conf"
+# Pont compilé (paquet katakomba-pont, v5.0) : lancé à la place de
+# pont_wg.py quand il est là, à root, et modifiable par root seul.
+PONT_BINAIRE      = Path("/usr/libexec/katakomba/pont-wg")
 # Ports UDP d'écoute des deux interfaces WireGuard (v4.7.0) : fixés, pour que
 # chaque pont ne prenne que les paquets de la sienne.
 WG_PORT, WG_PORT_SONDE = 51873, 51874
@@ -78,8 +81,9 @@ HOOK_RESERVATION  = Path("/usr/local/lib/katakomba/reserver-compte")
 # commande.  Jamais « pkill -x openvpn » ni « pkill -x tor » : ce serait
 # couper un autre VPN de la machine, ou le Tor de Tor Browser.
 OPENVPN_PATTERN   = r"^openvpn .*--auth-user-pass [^ ]*katakomba(-vpn)?/auth\.tmp"
-PONT_PATTERN      = r"pont_wg\.py .*--ecoute 127\.0\.0\.1:51871"
-PONT_SONDE_PATTERN = r"pont_wg\.py .*--ecoute 127\.0\.0\.1:51872"
+# Le pont : pont_wg.py, ou le pont compilé (v4.18.0).
+PONT_PATTERN      = r"(pont_wg\.py|katakomba/pont-wg) .*--ecoute 127\.0\.0\.1:51871"
+PONT_SONDE_PATTERN = r"(pont_wg\.py|katakomba/pont-wg) .*--ecoute 127\.0\.0\.1:51872"
 TOR_PATTERN       = r"^tor .*katakomba/tor(rc|_data)"
 
 # Sortie « aucun fournisseur configuré » : systemd ne relance pas
@@ -293,7 +297,16 @@ class DaemonCore:
         self.tor_process     = None
         self.openvpn_process = None
         self.pont_process    = None       # pont WireGuard → Tor
-        self._pont_pret      = threading.Event()   # il écoute
+        self._pont_pret      = threading.Event()   # il écoute, ou s'est arrêté
+        self._pont_ecoute    = threading.Event()   # il a dit « Écoute UDP »
+        # Pont du tunnel en cours (v4.18.0) : « compile » ou « python », et
+        # pourquoi le pont compilé, présent, n'est pas celui-là (« refuse »,
+        # « muet », « arret ») ; vide sinon.  Affichés par `doctor`.
+        self._pont_genre     = ""
+        self._pont_secours   = ""
+        # Pont compilé écarté : (inode, date, taille) du fichier.  Il est
+        # réessayé quand le fichier change (mise à jour du paquet).
+        self._pont_ecarte    = None
         self._tor_thread     = None
 
         self._tor_ready          = threading.Event()

@@ -132,6 +132,14 @@ class StatusSnapshotTest(unittest.TestCase):
                     "tunnel_inbound_closed", "lan_mss"):
             self.assertIn(cle, snap, f"champ {cle} absent du statut")
 
+    def test_pont_du_tunnel(self):
+        """v4.18.0 : le pont n'a de sens que pour un tunnel WireGuard."""
+        _, snap = self._snap(_transport="wireguard", _pont_genre="compile")
+        self.assertEqual((snap["bridge"], snap["bridge_fallback"]), ("compile", ""))
+        _, snap = self._snap(_transport="openvpn", _pont_genre="python",
+                             _pont_secours="muet")
+        self.assertEqual((snap["bridge"], snap["bridge_fallback"]), ("", "muet"))
+
     def test_exclusions_publiques_signalees(self):
         """Visibles dans `katakomba doctor` : elles ont pu être ajoutées hors
         de l'interface.  Les exclusions refusées n'y figurent pas."""

@@ -6,11 +6,17 @@ Le pair joue le fournisseur : un vrai serveur WireGuard, derrière un faux
 serveur Proton « Stealth » (TLS sur 443, trames TunSafe), puis un faux
 serveur Mullvad (udp-over-tcp sur 443).  Tor est remplacé
 par un petit proxy SOCKS5 sur 127.0.0.1:9050 : ce qui passe par lui, ici,
-passerait par Tor en vrai."""
+passerait par Tor en vrai.
+
+Le pont est celui que choisit le daemon : pont_wg.py, ou un pont compilé
+donné par KATAKOMBA_PONT (un exécutable, ou une commande), rangé comme le
+paquet katakomba-pont le range.  En vrai root, ce qu'il lit doit rester
+lisible par nobody (pas sous /home/runner)."""
 
 import base64
 import datetime
 import os
+import shlex
 import socket
 import shutil
 import struct
@@ -264,6 +270,18 @@ class WireGuardBoutEnBoutTest(CasNoyau):
         (code / "pont_wg.py").chmod(0o644)
         self.addCleanup(setattr, m_wireguard, "SCRIPT_DIR", m_wireguard.SCRIPT_DIR)
         m_wireguard.SCRIPT_DIR = code
+        # Pont compilé (v4.18.0) : celui de KATAKOMBA_PONT, sinon aucun.
+        libexec = tmp / "libexec"
+        libexec.mkdir(mode=0o755)
+        binaire = libexec / "pont-wg"
+        autre = shlex.split(os.environ.get("KATAKOMBA_PONT", ""))
+        if len(autre) == 1:
+            shutil.copy(autre[0], binaire)
+        elif autre:
+            binaire.write_text("#!/bin/sh\nexec " + shlex.join(autre) + ' "$@"\n')
+        if autre:
+            binaire.chmod(0o755)
+        self.pont_attendu = "compile" if autre else "python"
 
         sh("ip route add default via 192.168.1.1 dev eth0")
         self.pair.internet(INTERNET)
@@ -304,6 +322,11 @@ class WireGuardBoutEnBoutTest(CasNoyau):
         m_wireguard.WG_CONF_RUN = Path("/etc/wireguard/katakomba-wg.conf")
         self.addCleanup(setattr, m_wireguard, "WG_CONF_SONDE", m_wireguard.WG_CONF_SONDE)
         m_wireguard.WG_CONF_SONDE = Path("/etc/wireguard/katakomba-sonde.conf")
+        # Le pont compilé, lui aussi APRÈS daemon_de_test.
+        for nom, valeur in (("PONT_BINAIRE", binaire), ("PONT_RACINE", tmp),
+                            ("PONT_UID", os.getuid())):
+            self.addCleanup(setattr, m_wireguard, nom, getattr(m_wireguard, nom))
+            setattr(m_wireguard, nom, valeur)
         sans_passe_droit_hors_root(self.d)
         self.addCleanup(self.d._kill_switch_off, True)
         self.assertTrue(self.d._kill_switch_on())
@@ -334,13 +357,14 @@ class WireGuardBoutEnBoutTest(CasNoyau):
         return 0, 0
 
     def _pont(self):
-        proc = self.d._lancer_pont(self.conf, *self._ids())
+        proc = self.d._demarrer_pont(self.conf, *self._ids())
 
         def arreter():
             proc.terminate()
             proc.wait(5)
             proc.stdout.close()
         self.addCleanup(arreter)
+        self.assertEqual(self.d._pont_genre, self.pont_attendu, self.d.log_dump())
         return proc
 
     def _etat(self):
@@ -468,6 +492,19 @@ class WireGuardBoutEnBoutTest(CasNoyau):
         self.pair.run("ip link set wg-srv down")
         self.assertFalse(self.d._sonder_poignee(self.conf, *self._ids()))
         self.assertNotIn("tun-kksonde", sh("ip -br link"))
+
+    def test_pont_compile_casse_pont_wg_prend_le_relais(self):
+        """v4.18.0 : un pont compilé qui meurt au démarrage ne coûte pas le
+        tunnel — pont_wg.py prend le relais, la poignée de main réussit."""
+        binaire = m_wireguard.PONT_BINAIRE
+        binaire.write_text("#!/bin/sh\nexit 3\n")
+        binaire.chmod(0o755)
+        self.pont_attendu = "python"
+        self.assertEqual(self.d._configurer_wg(self.conf), "", self.d.log_dump())
+        self._pont()
+        self.assertTrue(self._poignee(), self._etat())
+        self.assertTrue(self.d.has_log("code de sortie 3", "WARN"), self.d.log_dump())
+        self.assertEqual(self.d._pont_secours, "muet")
 
     def test_sans_pont_aucune_poignee(self):
         self.assertEqual(self.d._configurer_wg(self.conf), "", self.d.log_dump())

@@ -47,8 +47,9 @@ echo "[2/8] Arrêt des processus OpenVPN/WireGuard/Tor restants..."
 # Uniquement ceux de ce programme, reconnus à leur ligne de commande :
 # « pkill -x openvpn » couperait un autre VPN, « pkill -x tor » Tor Browser.
 pkill -f -- "^openvpn .*--auth-user-pass [^ ]*katakomba(-vpn)?/auth\.tmp" 2>/dev/null || true
-pkill -f -- "pont_wg\.py .*--ecoute 127\.0\.0\.1:51871" 2>/dev/null || true
-pkill -f -- "pont_wg\.py .*--ecoute 127\.0\.0\.1:51872" 2>/dev/null || true
+# Le pont : pont_wg.py, ou le pont compilé du paquet katakomba-pont (v4.18.0).
+pkill -f -- "(pont_wg\.py|katakomba/pont-wg) .*--ecoute 127\.0\.0\.1:51871" 2>/dev/null || true
+pkill -f -- "(pont_wg\.py|katakomba/pont-wg) .*--ecoute 127\.0\.0\.1:51872" 2>/dev/null || true
 # Clé privée WireGuard d'une interface en cours de création (le daemon
 # l'efface dès que wg l'a lue ; un arrêt brutal pourrait la laisser).
 rm -f /etc/wireguard/katakomba-wg.conf

@@ -1642,3 +1642,59 @@ class PaquetImageTest(unittest.TestCase):
         self.assertIn('install -m 755 "$RACINE/packer/katakomba-image" "$I/usr/bin/katakomba-image"',
                       self.BUILD)
         self.assertIn('emballer "$I" "$RACINE/packaging/control-image.in"', self.BUILD)
+
+
+class MotifsDuPontTest(unittest.TestCase):
+    """v4.18.0 : les scripts reconnaissent les deux ponts (pont_wg.py et le
+    pont compilé) avec les motifs mêmes du daemon, sinon un pont compilé
+    orphelin garderait son port après une réparation d'urgence."""
+
+    def test_memes_motifs_que_le_daemon(self):
+        from daemon.core import PONT_PATTERN, PONT_SONDE_PATTERN
+        for motif in (PONT_PATTERN, PONT_SONDE_PATTERN):
+            self.assertIn(f'pkill -f -- "{motif}"', REPAIR)
+        self.assertIn(f'pgrep -f -- "{PONT_PATTERN}"', CLI)
+        for script in (REPAIR, CLI):
+            self.assertNotRegex(script, r'"pont_wg\\\.py \.\*--ecoute')
+
+
+class DoctorPontTest(unittest.TestCase):
+    """v4.18.0 : quel pont porte le tunnel WireGuard, et pourquoi pas le
+    pont compilé quand il est installé."""
+
+    import textwrap
+    BLOC = CLI[CLI.index("    # Pont WireGuard → Tor (v4.18.0)"):]
+    BLOC = textwrap.dedent(BLOC[:BLOC.index('    for c in st.get("wg_accounts")')])
+
+    def _diagnostic(self, st, dpkg=(0, "5.0.0")):
+        notes, appels = [], []
+
+        def sh(*cmd):
+            appels.append(cmd)
+            return dpkg
+        exec(self.BLOC, {"st": st, "note": lambda *a: notes.append(a), "sh": sh,
+                         "_": lambda t: t, "OK": "OK", "WARN": "WARN"})
+        return notes, appels
+
+    def test_compile(self):
+        notes, appels = self._diagnostic({"bridge": "compile"})
+        self.assertEqual(notes, [("OK", "Pont WireGuard", "compilé (katakomba-pont 5.0.0)")])
+        self.assertEqual(appels, [("dpkg-query", "-W", "-f", "${Version}", "katakomba-pont")])
+        notes, _ = self._diagnostic({"bridge": "compile"}, dpkg=(1, ""))
+        self.assertIn("katakomba-pont ?", notes[0][2])
+
+    def test_python(self):
+        notes, _ = self._diagnostic({"bridge": "python", "bridge_fallback": ""})
+        self.assertEqual(notes, [("OK", "Pont WireGuard", "pont_wg.py")])
+
+    def test_releve(self):
+        for raison, texte in (("refuse", "refusé"), ("muet", "pas démarré"),
+                              ("arret", "de lui-même")):
+            notes, _ = self._diagnostic({"bridge": "python", "bridge_fallback": raison})
+            (niveau, titre, detail), = notes
+            self.assertEqual((niveau, titre), ("WARN", "Pont WireGuard"))
+            self.assertIn(texte, detail)
+
+    def test_openvpn_ou_daemon_ancien(self):
+        for st in ({"bridge": ""}, {}):
+            self.assertEqual(self._diagnostic(st)[0], [])

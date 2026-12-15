@@ -401,6 +401,159 @@ class LancerPontTest(unittest.TestCase):
         self.assertTrue(d.has_log("[pont] Connecté (TLSv1.3).", "INFO"), d.log_dump())
 
 
+class PontCompileTest(unittest.TestCase):
+    """v4.18.0 : le pont compilé (paquet katakomba-pont) est pris quand il
+    est là, sûr et vivant ; sinon pont_wg.py, sans jamais coûter le tunnel."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.racine = pathlib.Path(self._tmp.name)
+        os.chmod(self.racine, 0o755)
+        (self.racine / "libexec").mkdir(mode=0o755)
+        self.binaire = self.racine / "libexec" / "pont-wg"
+        self.binaire.write_text("#!/bin/sh\n")
+        os.chmod(self.binaire, 0o755)
+        for nom, valeur in (("PONT_BINAIRE", self.binaire), ("PONT_UID", os.getuid()),
+                            ("PONT_RACINE", self.racine), ("PONT_PRET_DELAI", 0.05)):
+            self.addCleanup(setattr, m_wireguard, nom, getattr(m_wireguard, nom))
+            setattr(m_wireguard, nom, valeur)
+        self.reglages = analyser_wg(PROTON)[0]
+
+    # ── Le fichier ───────────────────────────────────────────────────────────
+
+    def test_binaire_sur(self):
+        self.assertEqual(m_wireguard.defaut_binaire(self.binaire), "")
+
+    def test_binaire_suspect(self):
+        cas = [(lambda: os.chmod(self.binaire, 0o775), "modifiable"),
+               (lambda: os.chmod(self.binaire, 0o757), "modifiable"),
+               (lambda: os.chmod(self.binaire.parent, 0o777), "modifiable"),
+               (lambda: os.chmod(self.binaire, 0o750), "non exécutable"),
+               (lambda: self.binaire.unlink() or self.binaire.mkdir(), "ordinaire")]
+        for changer, attendu in cas:
+            with self.subTest(attendu=attendu):
+                self.setUp()
+                changer()
+                self.assertIn(attendu, m_wireguard.defaut_binaire(self.binaire))
+        self.setUp()
+        self.assertIn("root", m_wireguard.defaut_binaire(self.binaire, uid=os.getuid() + 1))
+
+    def test_lien_symbolique_refuse(self):
+        lien = self.racine / "libexec" / "lien"
+        lien.symlink_to(self.binaire)
+        self.assertIn("ordinaire", m_wireguard.defaut_binaire(lien))
+
+    def test_absent(self):
+        self.binaire.unlink()
+        d = FakeDaemon()
+        self.assertIsNone(d._binaire_pont())
+        self.assertEqual((d._pont_secours, d.logs), ("", []))
+
+    def test_refuse_une_fois_puis_repris_une_fois_corrige(self):
+        os.chmod(self.binaire, 0o777)
+        d = FakeDaemon()
+        self.assertIsNone(d._binaire_pont())
+        self.assertIsNone(d._binaire_pont())
+        self.assertEqual(len(d.logged("refusé", "WARN")), 1, d.log_dump())
+        self.assertEqual(d._pont_secours, "refuse")
+        os.chmod(self.binaire, 0o755)                # ctime change : réessayé
+        self.assertEqual(d._binaire_pont(), self.binaire)
+        self.assertEqual(d._pont_secours, "")
+
+    # ── Le lancement ─────────────────────────────────────────────────────────
+
+    def test_memes_arguments_que_pont_wg(self):
+        appels = []
+
+        def popen(cmd, **kw):
+            appels.append((cmd, kw))
+            return FakeProc("")
+        d = FakeDaemon()
+        with patched_subprocess(m_wireguard, Recorder(), popen=popen):
+            d._lancer_pont(self.reglages, 997, 996, False, self.binaire)
+            d._lancer_pont(self.reglages, 997, 996, False, None)
+        (compile_, kw1), (python, kw2) = appels
+        self.assertEqual(compile_[0], str(self.binaire))
+        self.assertEqual(compile_[1:], python[3:])
+        self.assertEqual(kw1, kw2, "mêmes droits, environnement et dossier")
+
+    def _demarrer(self, comportement, sonde=False):
+        """`comportement(binaire)` : ce que fait le pont lancé — « ecoute »,
+        « muet », « mort », ou une exception OSError à lever."""
+        d = FakeDaemon()
+        lances = []
+
+        def lancer(reglages, uid, gid, sonde=False, binaire=None):
+            lances.append(binaire)
+            effet = comportement(binaire) if binaire is not None else "ecoute"
+            if isinstance(effet, OSError):
+                raise effet
+            pret, ecoute = threading.Event(), threading.Event()
+            if effet == "ecoute":
+                ecoute.set()
+            if effet != "muet":
+                pret.set()
+            if sonde:
+                d._sonde_pret, d._sonde_ecoute = pret, ecoute
+            else:
+                d._pont_pret, d._pont_ecoute = pret, ecoute
+            return ProcVivant() if effet != "mort" else FakeProc("", returncode=101)
+        d._lancer_pont = lancer
+        d._demarrer_pont(self.reglages, 997, 996, sonde=sonde)
+        return d, lances
+
+    def test_pont_compile_pris(self):
+        d, lances = self._demarrer(lambda b: "ecoute")
+        self.assertEqual(lances, [self.binaire])
+        self.assertEqual((d._pont_genre, d._pont_secours), ("compile", ""))
+
+    def test_sans_pont_compile(self):
+        self.binaire.unlink()
+        d, lances = self._demarrer(lambda b: "ecoute")
+        self.assertEqual(lances, [None])
+        self.assertEqual((d._pont_genre, d._pont_secours), ("python", ""))
+
+    def test_releve(self):
+        for effet, raison in (("muet", "muet au démarrage"),
+                              ("mort", "code de sortie 101"),
+                              (OSError(8, "Exec format error"), "impossible à lancer")):
+            with self.subTest(raison=raison):
+                d, lances = self._demarrer(lambda b, effet=effet: effet)
+                self.assertEqual(lances, [self.binaire, None], "pont_wg.py en relève")
+                self.assertEqual((d._pont_genre, d._pont_secours), ("python", "muet"))
+                self.assertTrue(d.has_log(raison, "WARN"), d.log_dump())
+                # Écarté : plus essayé…
+                self.assertIsNone(d._binaire_pont())
+                # … jusqu'à ce que le fichier change (mise à jour du paquet).
+                self.binaire.write_text("#!/bin/sh\n# 5.0.1\n")
+                self.assertEqual(d._binaire_pont(), self.binaire)
+
+    def test_sonde_ne_change_pas_le_pont_du_tunnel(self):
+        d, _ = self._demarrer(lambda b: "ecoute", sonde=True)
+        self.assertEqual(d._pont_genre, "")
+
+    def test_ecoute_seulement_sur_la_ligne(self):
+        d = FakeDaemon()
+        for sortie, attendu in (("", False),
+                                ("12:00:00 Écoute UDP sur 127.0.0.1:51871.\n", True)):
+            pret, ecoute = threading.Event(), threading.Event()
+            d._journal_pont(FakeProc(sortie), pret, False, ecoute)
+            self.assertTrue(pret.is_set())
+            self.assertEqual(ecoute.is_set(), attendu)
+
+    def test_motifs_reconnaissent_les_deux_ponts(self):
+        import re
+        from daemon.core import PONT_PATTERN, PONT_SONDE_PATTERN
+        python = f"{sys.executable} -I /opt/katakomba/pont_wg.py --emballage proton"
+        compile_ = "/usr/libexec/katakomba/pont-wg --emballage proton"
+        for prog in (python, compile_):
+            ligne = prog + " --serveur 1.2.3.4:443 --socks 127.0.0.1:9050 --ecoute "
+            self.assertRegex(ligne + "127.0.0.1:51871", PONT_PATTERN)
+            self.assertRegex(ligne + "127.0.0.1:51872", PONT_SONDE_PATTERN)
+            self.assertIsNone(re.search(PONT_PATTERN, ligne + "127.0.0.1:51872"))
+
+
 class PoigneeTest(unittest.TestCase):
 
     def _age(self, sortie, rc=0):
@@ -520,6 +673,30 @@ class SessionTest(unittest.TestCase):
         self.assertTrue(proc.terminated, "pont laissé en vie")
         self.assertEqual(d.appels[-2:], ["dns", "demonter"])
         self.assertTrue(d.has_log("aucune poignée de main", "WARN"))
+
+    def test_pont_compile_arrete_de_lui_meme_ecarte(self):
+        """v4.18.0 : un pont compilé qui s'arrête seul (panique, signal) laisse
+        la place à pont_wg.py ; arrêté par le daemon, il reste."""
+        class Plante(ProcVivant):
+            def __init__(self, code, n):
+                super().__init__(n)
+                self.code = code
+
+            def poll(self):
+                return None if super().poll() is None else self.code
+
+        for code, n, ecarte in ((101, 5, True), (-11, 5, True), (0, 5, False)):
+            with self.subTest(code=code):
+                proc = Plante(code, n)
+
+                def demarrer(d, *a, proc=proc, **k):
+                    d._pont_genre, d.pont_process = "compile", proc
+                    return proc
+                with mock.patch.object(FakeDaemon, "_demarrer_pont", demarrer):
+                    d, issue = self._session(proc, [None, 3.0] + [5.0] * 10)
+                self.assertEqual(issue, "coupure")
+                self.assertEqual(d._pont_secours == "arret", ecarte, d.log_dump())
+                self.assertEqual(d.has_log("arrêté de lui-même", "WARN"), ecarte)
 
     def test_monte_puis_pont_arrete(self):
         proc = ProcVivant(n=5)
