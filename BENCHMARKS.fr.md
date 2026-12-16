@@ -208,4 +208,5 @@ Les fourchettes de CPU couvrent les trois essais. D'un tour à l'autre, les vale
 
 - **À travers Tor, le débit ne change pas :** Tor donne quelques Mo/s, bien en dessous des deux ponts. Ce qui change, c'est le coût, en permanence : environ deux fois moins de CPU à débit égal, et 3 à 5 fois moins de mémoire. Cela compte sur un parc, dans des machines virtuelles, sur batterie.
 - **Le pont Python plafonne vers 59 Mo/s :** ses deux fils se partagent un cœur (verrou global de Python, 115 % de CPU). Le maximum du pont compilé est un minimum : le faux fournisseur, écrit en Python, a saturé avant lui.
-- **Limites :** une machine, ni Tor ni vrai fournisseur. Sous systemd et à travers Tor, le pont compilé a été vérifié sur IVPN, pas mesuré.
+- **À travers Tor, pour de vrai** (2026-12-16, sous systemd, Mullvad en udp-over-tcp, trois téléchargements de 25 Mo) : 2,2 à 2,7 Mo/s, le rythme de Tor ; pont compilé à environ 3 % de CPU (≈ 12 s par Go, passage SOCKS vers Tor compris) et 5 Mo de mémoire, là où `pont_wg.py` occupait 38 Mo sur la même machine le matin même. Le pont compilé a aussi porté le tunnel IVPN (VMess). Le CPU du pont Python n'a pas été mesuré à travers Tor.
+- **Limites :** une machine ; la comparaison des deux ponts s'est faite sans Tor ni vrai fournisseur.

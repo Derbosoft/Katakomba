@@ -208,4 +208,5 @@ The CPU ranges cover the three tests. From one round to the next, values moved b
 
 - **Through Tor, throughput does not change:** Tor gives a few MB/s, far below either bridge. What changes is the cost, all the time: about half the CPU at equal throughput, and 3 to 5 times less memory. It matters on a fleet, in virtual machines, on battery.
 - **The Python bridge tops out around 59 MB/s:** its two threads share one core (Python's global lock, 115 % CPU). The compiled bridge's maximum is a lower bound: the fake provider, written in Python, saturated first.
-- **Limits:** one machine, no Tor and no real provider. Under systemd and through Tor, the compiled bridge was checked on IVPN, not measured.
+- **Through Tor, for real** (2026-12-16, under systemd, Mullvad udp-over-tcp, three 25 MB downloads): 2.2 to 2.7 MB/s, Tor's pace; compiled bridge at about 3 % CPU (≈ 12 s per GB, the SOCKS hop to Tor included) and 5 MB of memory, where `pont_wg.py` used 38 MB on the same machine that morning. The compiled bridge also carried the IVPN (VMess) tunnel. The Python bridge's CPU was not measured through Tor.
+- **Limits:** one machine; the comparison of the two bridges was made without Tor and without a real provider.
