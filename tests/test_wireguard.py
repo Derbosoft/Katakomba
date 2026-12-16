@@ -676,7 +676,10 @@ class SessionTest(unittest.TestCase):
 
     def test_pont_compile_arrete_de_lui_meme_ecarte(self):
         """v4.18.0 : un pont compilé qui s'arrête seul (panique, signal) laisse
-        la place à pont_wg.py ; arrêté par le daemon, il reste."""
+        la place à pont_wg.py ; arrêté par le daemon, il reste.  v5.0.0 :
+        SIGTERM et SIGKILL viennent du daemon (nouveau tirage de circuit,
+        retour depuis le secours) ou de root, jamais du pont : constaté en
+        vrai, le pont compilé était écarté au premier circuit trop lent."""
         class Plante(ProcVivant):
             def __init__(self, code, n):
                 super().__init__(n)
@@ -685,7 +688,9 @@ class SessionTest(unittest.TestCase):
             def poll(self):
                 return None if super().poll() is None else self.code
 
-        for code, n, ecarte in ((101, 5, True), (-11, 5, True), (0, 5, False)):
+        for code, n, ecarte in ((101, 5, True), (1, 5, True), (-11, 5, True),
+                                (-6, 5, True), (-31, 5, True), (0, 5, False),
+                                (-15, 5, False), (-9, 5, False)):
             with self.subTest(code=code):
                 proc = Plante(code, n)
 

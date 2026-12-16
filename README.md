@@ -1,11 +1,11 @@
 <p align="center"><img src="assets/katakomba-banniere.png" alt="Katakomba — Svb terra liberi" width="720"></p>
 
-# Katakomba — v4.18.0
+# Katakomba — v5.0.0
 
 ![Python](https://img.shields.io/badge/Python-3.8+-blue?logo=python)
 ![Platform](https://img.shields.io/badge/Platform-Ubuntu%20%7C%20Debian-orange?logo=linux)
 [![License](https://img.shields.io/badge/License-GPL--3.0-blue)](LICENSE)
-![Version](https://img.shields.io/badge/Version-4.18.0-blue)
+![Version](https://img.shields.io/badge/Version-5.0.0-blue)
 [![Tests](https://github.com/Derbosoft/Katakomba/actions/workflows/tests.yml/badge.svg)](https://github.com/Derbosoft/Katakomba/actions/workflows/tests.yml)
 [![Download](https://img.shields.io/github/v/release/Derbosoft/Katakomba?label=Download%20.deb&logo=debian)](https://github.com/Derbosoft/Katakomba/releases/latest)
 ![Systemd](https://img.shields.io/badge/Systemd-service-lightgrey?logo=linux)
@@ -118,7 +118,7 @@ sudo apt install ./katakomba_<version>_all.deb
 
 > **Right after installing**, log out and back in: your session was opened before your account got access. The interface tells you when needed. On distributions that ship `sg` (Debian notably), `katakomba gui` handles it without logging out.
 
-For a server or a machine without a screen, use `katakomba-headless_<version>_all.deb` instead: see [Server Without a Screen](#server-without-a-screen).
+For a server or a machine without a screen, use `katakomba-headless_<version>_all.deb` instead: see [Server Without a Screen](#server-without-a-screen). On amd64, the optional `katakomba-pont_<version>_amd64.deb` adds the compiled WireGuard bridge: see *Compiled bridge*.
 
 **Build the packages** from source, no root needed:
 ```bash
@@ -398,7 +398,14 @@ WireGuard interface (kernel, tun-katakomba) ──UDP──► bridge, 127.0.0.1
 
 Nothing around WireGuard is encrypted or verified by the bridge: it is only a way through. Authentication and encryption are WireGuard's job, end to end.
 
-**Compiled bridge** *(v4.18.0, groundwork for v5.0)*: a compiled bridge, shipped separately in the `katakomba-pont` package, will take the place of `pont_wg.py` when installed (`/usr/libexec/katakomba/pont-wg`). It keeps the same contract, checked by the same test suite (`tests/test_pont_contrat.py`), run by the CI against the very binary of the package, along with a real WireGuard tunnel through it. The daemon only starts it if the file and its folders belong to root and only root can modify them. A compiled bridge that is refused, silent at startup or stops on its own gives way to `pont_wg.py` until it is updated or the service restarts: it never costs the tunnel. `katakomba doctor` shows which bridge carries the tunnel, and why it is not the compiled one when that one is installed. To go back to `pont_wg.py`, uninstalling `katakomba-pont` will be enough.
+**Compiled bridge** *(v5.0.0)*: the optional `katakomba-pont` package (amd64) installs the same bridge written in Rust (`/usr/libexec/katakomba/pont-wg`), which takes the place of `pont_wg.py`:
+
+```bash
+sudo apt install ./katakomba-pont_<version>_amd64.deb
+sudo systemctl restart katakomba        # the bridge is chosen when it starts
+```
+
+In a benchmark without Tor, it used about half the CPU per gigabyte and 3 to 5 times less memory ([BENCHMARKS.md](BENCHMARKS.md#compiled-bridge-v500)); through Tor, throughput stays Tor's. It keeps the same contract, checked by the same test suite (`tests/test_pont_contrat.py`), run by the CI against the very binary of the package, along with a real WireGuard tunnel through it. The daemon only starts it if the file and its folders belong to root and only root can modify them. A compiled bridge that is refused, silent at startup or stops on its own (error, crash) gives way to `pont_wg.py` until it is updated or the service restarts: it never costs the tunnel. A stop requested by the service itself, for instance to draw a new Tor circuit, does not count. `katakomba doctor` shows which bridge carries the tunnel, and why it is not the compiled one when that one is installed. To go back to `pont_wg.py`: `sudo apt remove katakomba-pont`, then restart the service.
 
 ### Providers and wrappings
 

@@ -2,6 +2,8 @@
 
 > [Version française](BENCHMARKS.fr.md)
 
+The compiled bridge of v5.0.0 has its own benchmark: see [Compiled bridge](#compiled-bridge-v500).
+
 Measured on 2026-11-01 with Katakomba 4.4.3. Three tunnels were compared on the same Tor circuits:
 
 - **IVPN OpenVPN**
@@ -184,3 +186,26 @@ Mean download in KB/s, by block. Tor alone is one measurement taken just before 
 | Asia-Pacific | JP | 583 | 337 | 463 | 349 | `jp2` / `jp2` | `jp-tyo-wg-203` |
 | Asia-Pacific | JP | 357 | 537 | 519 | 571 | `jp2` / `jp2` | `jp-tyo-wg-201` |
 | Asia-Pacific | SG | 305 | 476 | 557 | 514 | `sg1` / `sg1` | `sg-sin-wg-103` |
+
+## Compiled bridge (v5.0.0)
+
+Measured on 2026-12-16 with Katakomba 5.0.0: `pont_wg.py` against `pont-wg`, the compiled bridge of the `katakomba-pont` package. No Tor and no VPN account, to measure the bridge alone.
+
+**Setup.** Kernel WireGuard on both sides (MTU 1320) with the bridge between them, and, in a second network namespace, a fake provider for each wrapping that unwraps towards the other WireGuard. TCP inside the tunnel (iperf3, 8 s per test): maximum upload, maximum download, and upload paced at 5 MB/s, a fast Tor rate. 5 rounds per wrapping, alternating which bridge goes first. One machine, 4 virtual cores of an AMD Ryzen 7 5700G. No root needed to rerun it: [`outils/banc_pont/`](outils/banc_pont/), raw data in `banc.jsonl`.
+
+| Median of 5 rounds | Mullvad (udp-over-tcp) | IVPN (VMess) | Proton (TLS) |
+|---|---|---|---|
+| CPU per GB, Python | 18.2–20.2 s | 18.3–19.7 s | 21.1–33.7 s |
+| CPU per GB, Rust | 9.2–9.5 s | 9.2–9.7 s | 14.4–14.9 s |
+| **Rust / Python** | **0.47–0.51** | **0.48–0.50** | **0.44–0.68** |
+| Bridge CPU at 5 MB/s, Python → Rust | 10 % → 5 % | 10 % → 5 % | 15 % → 7 % |
+| Memory, Python → Rust | 25 → 5 MB | 29 → 8 MB | 27 → 10 MB |
+| Start, Python → Rust | 40 → 2 ms | 47 → 2 ms | 41 → 2 ms |
+| Maximum upload, Python → Rust | 59 → ≥ 94 MB/s | 59 → ≥ 93 MB/s | 31 → ≥ 45 MB/s |
+| Idle round trip in the tunnel, Python → Rust | 0.55 → 0.47 ms | 0.54 → 0.49 ms | 0.71 → 0.59 ms |
+
+The CPU ranges cover the three tests. From one round to the next, values moved by a few percent.
+
+- **Through Tor, throughput does not change:** Tor gives a few MB/s, far below either bridge. What changes is the cost, all the time: about half the CPU at equal throughput, and 3 to 5 times less memory. It matters on a fleet, in virtual machines, on battery.
+- **The Python bridge tops out around 59 MB/s:** its two threads share one core (Python's global lock, 115 % CPU). The compiled bridge's maximum is a lower bound: the fake provider, written in Python, saturated first.
+- **Limits:** one machine, no Tor and no real provider. Under systemd and through Tor, the compiled bridge was checked on IVPN, not measured.

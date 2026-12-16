@@ -2,6 +2,8 @@
 
 > [English version](BENCHMARKS.md)
 
+Le pont compilé de la v5.0.0 a son propre banc : voir [Pont compilé](#pont-compilé-v500).
+
 Mesuré le 2026-11-01 avec Katakomba 4.4.3. Trois tunnels ont été comparés sur les mêmes circuits Tor :
 
 - **IVPN OpenVPN**
@@ -184,3 +186,26 @@ Descendant moyen en KB/s, par bloc. Tor seul est une mesure unique prise juste a
 | Asie-Pacifique | JP | 583 | 337 | 463 | 349 | `jp2` / `jp2` | `jp-tyo-wg-203` |
 | Asie-Pacifique | JP | 357 | 537 | 519 | 571 | `jp2` / `jp2` | `jp-tyo-wg-201` |
 | Asie-Pacifique | SG | 305 | 476 | 557 | 514 | `sg1` / `sg1` | `sg-sin-wg-103` |
+
+## Pont compilé (v5.0.0)
+
+Mesuré le 2026-12-16 avec Katakomba 5.0.0 : `pont_wg.py` contre `pont-wg`, le pont compilé du paquet `katakomba-pont`. Sans Tor ni compte VPN, pour mesurer le pont seul.
+
+**Montage.** Un vrai WireGuard noyau de chaque côté (MTU 1320), le pont entre les deux, et dans un second espace réseau un faux fournisseur par emballage, qui déballe vers l'autre WireGuard. TCP dans le tunnel (iperf3, 8 s par essai) : montant maximal, descendant maximal, et montant à 5 Mo/s, un débit de Tor rapide. 5 tours par emballage, en alternant le pont qui passe en premier. Une machine, 4 cœurs virtuels d'un AMD Ryzen 7 5700G. Pour le refaire, sans root : [`outils/banc_pont/`](outils/banc_pont/), données brutes dans `banc.jsonl`.
+
+| Médiane de 5 tours | Mullvad (udp-over-tcp) | IVPN (VMess) | Proton (TLS) |
+|---|---|---|---|
+| CPU par Go, Python | 18,2–20,2 s | 18,3–19,7 s | 21,1–33,7 s |
+| CPU par Go, Rust | 9,2–9,5 s | 9,2–9,7 s | 14,4–14,9 s |
+| **Rust / Python** | **0,47–0,51** | **0,48–0,50** | **0,44–0,68** |
+| CPU du pont à 5 Mo/s, Python → Rust | 10 % → 5 % | 10 % → 5 % | 15 % → 7 % |
+| Mémoire, Python → Rust | 25 → 5 Mo | 29 → 8 Mo | 27 → 10 Mo |
+| Démarrage, Python → Rust | 40 → 2 ms | 47 → 2 ms | 41 → 2 ms |
+| Montant maximal, Python → Rust | 59 → ≥ 94 Mo/s | 59 → ≥ 93 Mo/s | 31 → ≥ 45 Mo/s |
+| Aller-retour à vide dans le tunnel, Python → Rust | 0,55 → 0,47 ms | 0,54 → 0,49 ms | 0,71 → 0,59 ms |
+
+Les fourchettes de CPU couvrent les trois essais. D'un tour à l'autre, les valeurs ont bougé de quelques pour cent.
+
+- **À travers Tor, le débit ne change pas :** Tor donne quelques Mo/s, bien en dessous des deux ponts. Ce qui change, c'est le coût, en permanence : environ deux fois moins de CPU à débit égal, et 3 à 5 fois moins de mémoire. Cela compte sur un parc, dans des machines virtuelles, sur batterie.
+- **Le pont Python plafonne vers 59 Mo/s :** ses deux fils se partagent un cœur (verrou global de Python, 115 % de CPU). Le maximum du pont compilé est un minimum : le faux fournisseur, écrit en Python, a saturé avant lui.
+- **Limites :** une machine, ni Tor ni vrai fournisseur. Sous systemd et à travers Tor, le pont compilé a été vérifié sur IVPN, pas mesuré.

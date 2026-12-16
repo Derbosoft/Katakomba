@@ -1711,9 +1711,15 @@ class PaquetPontTest(unittest.TestCase):
         self.assertIn("Package: katakomba-pont", self.CONTROL)
         self.assertIn("Architecture: amd64", self.CONTROL)
         self.assertIn("Depends: @DEPENDANCES@", self.CONTROL)
-        # Facultatif et indépendant : le daemon revient à pont_wg.py sans lui.
-        for champ in ("Conflicts:", "Replaces:", "Breaks:", "Pre-Depends:"):
+        # Facultatif : le daemon revient à pont_wg.py sans lui.
+        for champ in ("Conflicts:", "Replaces:", "Pre-Depends:"):
             self.assertNotIn(champ, self.CONTROL)
+        self.assertNotRegex(self.CONTROL, r"(?m)^Depends:.*katakomba")
+        # Mais pas avec un daemon d'avant la v5.0.0 : il prenait l'arrêt du
+        # pont par lui-même (nouveau tirage de circuit) pour une panne, et
+        # l'écartait jusqu'au redémarrage du service.
+        self.assertIn("Breaks: katakomba (<< 5.0.0), katakomba-headless (<< 5.0.0)\n",
+                      self.CONTROL)
         self.assertIn("dpkg-shlibdeps", self.CONSTRUIRE)
         self.assertIn('-e "s|@DEPENDANCES@|$DEPENDANCES|"', self.CONSTRUIRE)
 

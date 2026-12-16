@@ -19,6 +19,7 @@ import os
 import shlex
 import socket
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -505,6 +506,23 @@ class WireGuardBoutEnBoutTest(CasNoyau):
         self.assertTrue(self._poignee(), self._etat())
         self.assertTrue(self.d.has_log("code de sortie 3", "WARN"), self.d.log_dump())
         self.assertEqual(self.d._pont_secours, "muet")
+
+    def test_pont_arrete_par_le_daemon_reste_choisi(self):
+        """v5.0.0, constaté en vrai : le pont compilé, arrêté par le daemon
+        (SIGTERM d'un nouveau tirage de circuit), était pris pour un pont
+        mort de lui-même et écarté.  Le vrai code de sortie du vrai pont,
+        puis le même pont au tour suivant."""
+        self.assertEqual(self.d._configurer_wg(self.conf), "", self.d.log_dump())
+        proc = self._pont()
+        self.assertTrue(self._poignee(), self._etat())
+        proc.terminate()
+        proc.wait(5)
+        if self.pont_attendu == "compile":
+            self.assertEqual(proc.returncode, -signal.SIGTERM)
+        self.d._pont_mort_seul(proc)
+        self.assertEqual(self.d._pont_secours, "", self.d.log_dump())
+        self.assertFalse(self.d.has_log("arrêté de lui-même"), self.d.log_dump())
+        self._pont()
 
     def test_sans_pont_aucune_poignee(self):
         self.assertEqual(self.d._configurer_wg(self.conf), "", self.d.log_dump())

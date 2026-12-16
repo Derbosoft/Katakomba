@@ -47,7 +47,7 @@ checksum = "00b0228411908ca8685dba7fc2cdd70ec9990a6e753e89b6ac91a84c40fbaf4b"
 
 [[package]]
 name = "katakomba-pont"
-version = "4.18.0"
+version = "5.0.0"
 dependencies = [
  "libc",
  "openssl",

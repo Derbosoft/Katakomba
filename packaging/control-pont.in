@@ -7,11 +7,12 @@ Maintainer: @MAINTAINER@
 Installed-Size: @TAILLE@
 Depends: @DEPENDANCES@
 Enhances: katakomba, katakomba-headless
+Breaks: katakomba (<< 5.0.0), katakomba-headless (<< 5.0.0)
 Description: pont WireGuard compilé de Katakomba
  Relie l'interface WireGuard de Katakomba au serveur VPN à travers Tor
  (WireGuard emballé dans du TCP : TLS pour Proton, VMess pour IVPN,
  udp-over-tcp pour Mullvad). Réécriture en Rust du pont pont_wg.py, sous le
- même contrat : Katakomba (4.18.0 ou plus) le prend s'il est installé, et
+ même contrat : Katakomba (5.0.0 ou plus) le prend s'il est installé, et
  revient à pont_wg.py au moindre doute.
  .
  Facultatif : sans lui, Katakomba fonctionne avec pont_wg.py.

@@ -31,6 +31,7 @@ il ne doit jamais coûter le tunnel.
 """
 
 import os
+import signal
 import stat
 import subprocess
 import sys
@@ -293,9 +294,18 @@ class WireGuardMixin:
         return proc
 
     def _pont_mort_seul(self, proc):
-        """Le pont du tunnel s'est arrêté sans qu'on le lui demande.  Le pont
-        compilé n'a aucune raison de le faire : il est écarté."""
+        """Le pont du tunnel s'est arrêté sans que la session le lui demande.
+        Le pont compilé n'a aucune raison de le faire : il est écarté.
+
+        Sauf s'il a reçu SIGTERM ou SIGKILL (v5.0.0) : il ne se les envoie
+        jamais, ils viennent de qui a des droits sur lui — le daemon lui-même
+        (nouveau tirage de circuit, retour depuis le secours, nettoyage des
+        orphelins), ou root.  Écarté sinon, le pont compilé l'était au premier
+        circuit trop lent.  Ce qui est de son fait reste vu : code d'erreur,
+        SIGABRT d'une panique, SIGSYS du filtre d'appels système, SIGSEGV."""
         code = proc.poll()
+        if code in (-signal.SIGTERM, -signal.SIGKILL):
+            return
         if self._pont_genre == "compile" and code not in (None, 0):
             self._ecarter_binaire("arret", f"arrêté de lui-même (code de sortie {code})")
 

@@ -10,8 +10,8 @@ Only the latest release receives fixes.
 
 | Version | Supported |
 |---------|-----------|
-| 4.18.x  | ✅ |
-| < 4.18  | ❌ |
+| 5.0.x   | ✅ |
+| < 5.0   | ❌ |
 
 ## Reporting a vulnerability
 
