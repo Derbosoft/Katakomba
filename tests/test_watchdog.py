@@ -99,7 +99,6 @@ class ConnectivityTest(unittest.TestCase):
         """`echecs` : endpoints qui refusent ; `muets` : qui ne répondent
         jamais (délai d'attente)."""
         import errno
-        import types
         d = d or FakeDaemon(_tun_iface="tun0")
         temps = [1_000_000.0]
         d._tunnel_up_time = horloge() if grace else horloge() - 3600

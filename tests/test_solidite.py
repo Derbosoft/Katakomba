@@ -19,7 +19,6 @@ import daemon.core as m_core
 import daemon.firewall as m_firewall
 import daemon.openvpn as m_openvpn
 import daemon.retour as m_retour
-import daemon.session as m_session
 import daemon.watchdog as m_watchdog
 import daemon.wireguard as m_wireguard
 import pont_wg
