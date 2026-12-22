@@ -4,7 +4,8 @@ import time
 import unittest
 
 import daemon.watchdog as m_watchdog
-from tests.helpers import FakeDaemon, FakeProc, Recorder, patched_run
+from daemon.core import horloge
+from tests.helpers import FakeDaemon, FakeProc, Recorder, fausse_horloge, patched_run
 
 
 PROC_NET_DEV = """Inter-|   Receive                                                |  Transmit
@@ -100,8 +101,8 @@ class ConnectivityTest(unittest.TestCase):
         import errno
         import types
         d = d or FakeDaemon(_tun_iface="tun0")
-        horloge = [1_000_000.0]
-        d._tunnel_up_time = time.time() if grace else time.time() - 3600
+        temps = [1_000_000.0]
+        d._tunnel_up_time = horloge() if grace else horloge() - 3600
         tentes, selects = [], []
 
         class FakeSock:
@@ -128,20 +129,19 @@ class ConnectivityTest(unittest.TestCase):
 
         def fake_select(r, w, x, t):
             selects.append(t)
-            horloge[0] += attente            # durée d'ouverture simulée
+            temps[0] += attente            # durée d'ouverture simulée
             prets = [s for s in w if s.idx not in muets]
             return [], prets, []
 
         saved = (m_watchdog.socket.socket, m_watchdog.select.select)
         m_watchdog.socket.socket = FakeSock
         m_watchdog.select.select = fake_select
-        m_watchdog.time = types.SimpleNamespace(time=lambda: horloge[0])
         try:
-            with patched_run(Recorder({"ip link show": (link_rc, "")})):
+            with patched_run(Recorder({"ip link show": (link_rc, "")})), \
+                    fausse_horloge(lambda: temps[0], m_watchdog):
                 return d._check_connectivity(), tentes, selects
         finally:
             m_watchdog.socket.socket, m_watchdog.select.select = saved
-            m_watchdog.time = time
 
     def test_sonde_lente_notee(self):
         """v4.9.1 : un circuit lent à répondre passait la sonde sans trace."""
@@ -293,7 +293,8 @@ class MonitorLoopTest(unittest.TestCase):
         saved = m_watchdog._sd_notify
         m_watchdog._sd_notify = lambda m: None
         try:
-            d._monitor_loop()
+            with fausse_horloge(lambda: horloge[0], m_watchdog):
+                d._monitor_loop()
         finally:
             m_watchdog.time = time
             m_watchdog._sd_notify = saved
@@ -547,7 +548,7 @@ class BoucleDu23OctobreTest(unittest.TestCase):
 
         def relance_legere():
             d.appels.append("leger")
-            d._tunnel_up_time = m_watchdog.time.time()   # le tunnel remonte
+            d._tunnel_up_time = m_watchdog.horloge()   # le tunnel remonte
 
         def complet():
             d.appels.append("complet")
@@ -557,7 +558,7 @@ class BoucleDu23OctobreTest(unittest.TestCase):
 
         def ancien_test_reseau():
             # Comme la 3.12.0 : « sain » pendant la grâce, en panne ensuite.
-            return m_watchdog.time.time() - d._tunnel_up_time < 30
+            return m_watchdog.horloge() - d._tunnel_up_time < 30
 
         MonitorLoopTest._boucle(self, d, ticks=200,           # 10 min de panne
                                 verifier=ancien_test_reseau)
@@ -572,7 +573,7 @@ class DelaiDeRepriseTest(unittest.TestCase):
         d = FakeDaemon()
         delais = []
         for _ in range(7):
-            avant = time.time()
+            avant = horloge()
             d._noter_reprise()
             delais.append(round(d._reprise_pas_avant - avant))
         self.assertEqual(delais, [30, 60, 120, 240, 300, 300, 300])
@@ -616,7 +617,7 @@ class ReprisesConserveesTest(unittest.TestCase):
         self.assertAlmostEqual(neuf._reprise_pas_avant, d._reprise_pas_avant, delta=1)
         self.assertTrue(neuf.has_log("délai entre reprises conservé", "WARN"))
         neuf._noter_reprise()
-        self.assertAlmostEqual(neuf._reprise_pas_avant - time.time(), 240, delta=2)
+        self.assertAlmostEqual(neuf._reprise_pas_avant - horloge(), 240, delta=2)
 
     def test_succes_efface_le_fichier(self):
         d = FakeDaemon()
@@ -642,7 +643,7 @@ class ReprisesConserveesTest(unittest.TestCase):
             m_watchdog.REPRISES_FILE.write_text(contenu)
             d = FakeDaemon()
             d._charger_reprises()
-            self.assertLessEqual(d._reprise_pas_avant, time.time() + 300, contenu)
+            self.assertLessEqual(d._reprise_pas_avant, horloge() + 300, contenu)
             self.assertIn(d._reprises_sans_succes, (0, 2), contenu)
 
     def test_lien_symbolique_jamais_suivi(self):

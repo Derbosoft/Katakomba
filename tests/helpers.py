@@ -191,10 +191,25 @@ def patched_subprocess(module, recorder, popen=None):
 
 
 @contextlib.contextmanager
+def fausse_horloge(lire, *modules):
+    """Remplace horloge() (durées et délais, v5.0.1) par `lire`."""
+    saved = [(m, m.horloge) for m in modules]
+    for m in modules:
+        m.horloge = lire
+    try:
+        yield
+    finally:
+        for m, old in saved:
+            m.horloge = old
+
+
+@contextlib.contextmanager
 def no_sleep(*modules):
     """Neutralise time.sleep sans toucher à time.time."""
     saved = []
     for m in modules:
+        if not hasattr(m, "time"):
+            continue
         saved.append((m, m.time))
         m.time = types.SimpleNamespace(sleep=lambda s: None,
                                        time=saved[-1][1].time,

@@ -63,7 +63,7 @@ import ivpn
 import mullvad
 from validation import analyser_wg
 
-from .core import SCRIPT_DIR, STATE_DIR, _deobf, _read_regular, _write_private
+from .core import SCRIPT_DIR, STATE_DIR, _deobf, _read_regular, _write_private, horloge
 
 SERVICES = {"ivpn": ivpn, "mullvad": mullvad}
 NOMS = {"ivpn": "IVPN", "mullvad": "Mullvad"}
@@ -325,12 +325,12 @@ class GestionWgMixin:
                         return etat
                 pleins.append((i, compte))
             elif self._wg_code in ivpn.CAPTCHA:
-                self._wg_pauses[service] = time.time() + PAUSE_CAPTCHA
+                self._wg_pauses[service] = horloge() + PAUSE_CAPTCHA
                 self._wg_cause = CAUSE_CAPTCHA
                 return None
             elif self._wg_code == ivpn.RESEAU:
                 # API injoignable : les autres comptes ne feraient pas mieux.
-                self._wg_pauses[service] = time.time() + PAUSE_API
+                self._wg_pauses[service] = horloge() + PAUSE_API
                 self._wg_cause = self._wg_cause or CAUSE_API
                 return None
         if pleins and reserves and service == "ivpn":
@@ -350,7 +350,7 @@ class GestionWgMixin:
                       "comptes ne servent qu'à Katakomba, cochez « Comptes réservés "
                       "à Katakomba ».", "ERROR")
         self._wg_cause = CAUSE_PLEINS if pleins else self._wg_cause or CAUSE_COMPTES
-        self._wg_pauses[service] = time.time() + PAUSE_API
+        self._wg_pauses[service] = horloge() + PAUSE_API
         return None
 
     def _wg_changer_cle(self, service: str, etat: dict, compte: str) -> tuple:
@@ -496,7 +496,7 @@ class GestionWgMixin:
             return cache["liste"]
         self._log(f"{nom} : liste des serveurs indisponible ({r.get('message', '?')}).",
                   "WARN")
-        self._wg_pauses[service] = time.time() + PAUSE_API
+        self._wg_pauses[service] = horloge() + PAUSE_API
         return None
 
     # ── Pour la boucle VPN ───────────────────────────────────────────────────
@@ -508,7 +508,7 @@ class GestionWgMixin:
         (ce serveur-là est refusé par la validation)."""
         service = service_gere(p)
         nom_service, module = NOMS[service], SERVICES[service]
-        reste = self._wg_pauses.get(service, 0.0) - time.time()
+        reste = self._wg_pauses.get(service, 0.0) - horloge()
         if reste > 0:
             self._log(f"{nom_service} : API en pause après un échec, nouvel essai "
                       f"dans {int(reste) // 60 + 1} min.", "INFO")
@@ -562,7 +562,7 @@ class GestionWgMixin:
         tant que ce PC a sa place et sa liste."""
         service = service_gere(p)
         module = SERVICES[service]
-        if self._wg_pauses.get(service, 0.0) > time.time():
+        if self._wg_pauses.get(service, 0.0) > horloge():
             return None
         etat = self._wg_session(p, service)
         liste = self._wg_serveurs(service) if etat else None

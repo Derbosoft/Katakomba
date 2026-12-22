@@ -24,7 +24,14 @@ impl fmt::Display for Erreur {
 
 impl From<io::Error> for Erreur {
     fn from(e: io::Error) -> Self {
-        Erreur(e.to_string())
+        // Délai d'une lecture ou d'une écriture : Linux rend EAGAIN, dont le
+        // texte (« Resource temporarily unavailable ») n'apprend rien.
+        match e.kind() {
+            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => {
+                Erreur("délai dépassé, pas de réponse".into())
+            }
+            _ => Erreur(e.to_string()),
+        }
     }
 }
 
@@ -64,5 +71,18 @@ mod essais {
         let e = lire_exact(&mut flux, 3).unwrap_err();
         assert_eq!(e.0, "connexion fermée par le serveur");
         assert_eq!(lire_exact(&mut flux, 0).unwrap(), b"");
+    }
+
+    #[test]
+    fn delai_depasse_en_clair() {
+        for genre in [io::ErrorKind::WouldBlock, io::ErrorKind::TimedOut] {
+            let e: Erreur = io::Error::from(genre).into();
+            assert_eq!(e.0, "délai dépassé, pas de réponse");
+        }
+        // EAGAIN, tel que le rend un socket dont le délai de lecture expire.
+        let e: Erreur = io::Error::from_raw_os_error(libc::EAGAIN).into();
+        assert_eq!(e.0, "délai dépassé, pas de réponse");
+        let e: Erreur = io::Error::from(io::ErrorKind::ConnectionReset).into();
+        assert_ne!(e.0, "délai dépassé, pas de réponse");
     }
 }

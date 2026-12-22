@@ -32,12 +32,13 @@ import stat
 import subprocess
 import threading
 import time
+import traceback
 from pathlib import Path
 
 from .core import (
     RECONNECT_DELAY, RECONNECT_MAX, AUTH_COOLDOWN, AUTH_PASS_MAX,
     AUTH_PASS_DELAY, VPN_USER, CIRCUITS_FILE, HOOK_RESERVATION,
-    _read_regular, _run, _write_private,
+    AUTH_TMP, _read_regular, _run, _write_private, horloge,
 )
 from .gestion_wg import (
     CAUSE_API, CAUSE_COMPTES, CAUSE_CONFIG, CAUSE_COUPURES, CAUSE_MODULE,
@@ -52,6 +53,9 @@ NOMS_TRANSPORT = {"wireguard": "WireGuard", "openvpn": "OpenVPN"}
 # Échecs de connexion WireGuard d'affilée (aucune poignée de main) sur un
 # même .conf avant de passer au suivant.
 ECHECS_PAR_CONF = 2
+# Erreur imprévue de la boucle VPN après un tunnel qui a tenu ce temps (s) :
+# isolée, elle ne compte pas avec les précédentes.
+INCIDENT_ISOLE = 600
 
 # ── Seuils du circuit (v4.8.0) ───────────────────────────────────────────────
 #
@@ -244,12 +248,12 @@ class SessionMixin:
         """Secondes de quarantaine restantes pour un compte de l'étape
         courante, 0 s'il est disponible."""
         fin = self._account_cooldown.get(self._cle_compte(account_idx), 0.0)
-        return max(0.0, fin - time.time())
+        return max(0.0, fin - horloge())
 
     def _mettre_en_quarantaine(self, account_idx: int):
         """Recule un compte refusé en fin d'ordre pour AUTH_COOLDOWN secondes."""
         self._account_cooldown[self._cle_compte(account_idx)] = \
-            time.time() + AUTH_COOLDOWN
+            horloge() + AUTH_COOLDOWN
 
     def _au_hasard(self, fournisseur: dict) -> bool:
         """Ordre des comptes tiré au hasard ?  Le réglage du fournisseur s'il
@@ -435,7 +439,7 @@ class SessionMixin:
         DNS, IPv6, partage LAN, contrôle du circuit.  Commun aux deux
         transports."""
         self._tunnel_up      = True
-        self._tunnel_up_time = time.time()
+        self._tunnel_up_time = horloge()
         self._reconnect_reason = ""
         self._reconnect_vpn_count = 0
         # Une connexion réussie clôt la série de refus : le compteur de passes
@@ -560,12 +564,12 @@ class SessionMixin:
         `still_valid` est un prédicat consulté entre les requêtes : la mesure
         en enchaîne désormais plusieurs, elle doit s'interrompre dès que le
         tunnel disparaît au lieu de continuer à sonder une interface morte."""
-        fin = time.time() + self._SPEED_BUDGET
+        fin = horloge() + self._SPEED_BUDGET
 
         def peut_continuer():
             if still_valid is not None and not still_valid():
                 return False
-            return time.time() < fin
+            return horloge() < fin
 
         for salve in (1, 2):
             if not peut_continuer():
@@ -645,11 +649,11 @@ class SessionMixin:
         """Médiane du temps d'ouverture d'une connexion à travers le tunnel,
         en ms (-1 si aucune mesure).  La médiane, pas le minimum : la question
         est « ce circuit répond-il vite d'ordinaire ? »."""
-        fin = time.time() + self._LAT_BUDGET
+        fin = horloge() + self._LAT_BUDGET
         cibles = list(self._LAT_CIBLES)
         mesures = []
         for _ in range(self._LAT_ESSAIS):
-            if time.time() >= fin or (still_valid is not None and not still_valid()):
+            if horloge() >= fin or (still_valid is not None and not still_valid()):
                 break
             ms = self._ouvrir_connexion(iface, cibles[0])
             if ms >= 0:
@@ -783,7 +787,7 @@ class SessionMixin:
                           "circuit conservé.", "WARN")
             if ms > 0:
                 self._last_circuit_ms = ms
-                self._last_circuit_at = time.time()
+                self._last_circuit_at = horloge()
                 self._circuit_mesure_passee = False
             self._conclure_controle()
             return
@@ -792,7 +796,7 @@ class SessionMixin:
         # filer dans le journal.  Aucun trafic supplémentaire n'est généré.
         self._last_circuit_kbs = max(kbs, 0.0)
         self._last_circuit_ms  = max(ms, 0.0)
-        self._last_circuit_at  = time.time()
+        self._last_circuit_at  = horloge()
         self._circuit_mesure_passee = False
 
         latence = f", latence {ms:.0f} ms" if ms > 0 else ""
@@ -834,7 +838,7 @@ class SessionMixin:
 
     def _conclure_controle(self):
         self._circuit_controle_fait = True
-        self._circuit_conclu_at = time.time()
+        self._circuit_conclu_at = horloge()
 
     def _circuit_a_remesurer(self) -> bool:
         """Un contrôle conclu est-il à refaire pour un nouveau circuit ?
@@ -845,7 +849,7 @@ class SessionMixin:
         if (isinstance(n, bool) or not isinstance(n, int) or n <= 0
                 or not self._circuit_controle_fait):
             return False
-        return time.time() - self._circuit_conclu_at >= max(n, REMESURE_MIN) * 60
+        return horloge() - self._circuit_conclu_at >= max(n, REMESURE_MIN) * 60
 
     def _remesurer_circuit(self):
         """Le pont WireGuard a rouvert sa connexion à travers Tor, le tunnel
@@ -881,12 +885,76 @@ class SessionMixin:
                 self._log("Boucle VPN déjà active — second démarrage ignoré.", "WARN")
                 return
             self._vpn_loop_active = True
+        # Ici et pas dans _vpn_loop_body : relancée après un incident, elle
+        # effacerait un arrêt demandé entre-temps.
+        self._stop_vpn = False
+        depart = (start_provider_idx, start_account_idx, start_transport)
+        incidents = 0
         try:
-            self._vpn_loop_body(start_provider_idx, start_account_idx, start_transport)
+            while True:
+                try:
+                    self._vpn_loop_body(*depart)
+                    return
+                except Exception as e:
+                    # Un tunnel qui a tenu : incident isolé, compteur soldé.
+                    if (self._tunnel_up
+                            and horloge() - self._tunnel_up_time > INCIDENT_ISOLE):
+                        incidents = 0
+                    incidents += 1
+                    self._incident_boucle(e)
+                if (self._stop_flag or self._stop_vpn
+                        or not self.config.get("auto_reconnect", True)):
+                    return
+                if incidents > RECONNECT_MAX:
+                    # Le filet anti-inertie de la surveillance fait relancer
+                    # le service entier par systemd.
+                    self._log(f"Boucle VPN : {RECONNECT_MAX} reprises après incident "
+                              "sans succès, abandon.", "ERROR")
+                    return
+                if not self._attendre(RECONNECT_DELAY):
+                    return
+                depart = (self._current_provider_idx, self._current_account_idx,
+                          self._transport or None)
         finally:
-            self._liberer_compte()
-            with self._vpn_lock:
-                self._vpn_loop_active = False
+            try:
+                self._liberer_compte()
+            except Exception as e:
+                self._log(f"Libération du compte : {type(e).__name__}.", "ERROR")
+            finally:
+                with self._vpn_lock:
+                    self._vpn_loop_active = False
+
+    def _incident_boucle(self, e: Exception):
+        """Erreur imprévue dans la boucle VPN (v5.0.1) : la dire, et tout
+        remettre à plat pour une reprise.  Sans cela le thread mourait, le
+        tunnel restait annoncé actif, et plus rien ne le surveillait : le
+        filet anti-inertie n'agissait que sur un tunnel absent.
+
+        Chaque étape est protégée : la cause (mémoire pleine, plus de
+        processus disponible) peut durer."""
+        cadres = traceback.extract_tb(e.__traceback__)
+        ou = (f" ({os.path.basename(cadres[-1].filename)}:{cadres[-1].lineno})"
+              if cadres else "")
+        # Le texte des seules erreurs système : les autres peuvent citer une
+        # valeur de la configuration.
+        detail = f" : {e.strerror}" if isinstance(e, OSError) and e.strerror else ""
+        self._log(f"Boucle VPN interrompue par une erreur imprévue : "
+                  f"{type(e).__name__}{detail}{ou} — reprise.", "ERROR")
+        if self._tunnel_up:
+            self._tunnel_down_at = horloge()
+        self._tunnel_up = False
+        self._reconnect_reason = "erreur interne, reprise de la connexion"
+        etapes = [lambda p=p: self._arreter_processus(p)
+                  for p in (self.openvpn_process, self.pont_process) if p]
+        etapes += [lambda: AUTH_TMP.unlink(missing_ok=True),
+                   self._revert_vpn_dns, self._demonter_tunnel]
+        if not self.config.get("auto_reconnect", True):
+            etapes.append(self._ipv6_block_off)
+        for etape in etapes:
+            try:
+                etape()
+            except Exception as e2:
+                self._log(f"Remise à plat incomplète : {type(e2).__name__}.", "WARN")
 
     def _attendre(self, secondes: int) -> bool:
         """Attente interrompue par un arrêt ; faux si arrêt demandé."""
@@ -968,7 +1036,6 @@ class SessionMixin:
             self._account_pos = self._account_order.index(start_account_idx)
             self._current_account_idx = start_account_idx
         self._reconnect_vpn_count  = 0
-        self._stop_vpn             = False
         self._circuit_attempts     = 0
         self._circuit_retry        = False
         echecs = 0          # WireGuard : sans poignée de main, d'affilée, sur ce .conf

@@ -95,6 +95,12 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="5.0.1" date="2026-12-22">
+      <description>
+        <p>Sturdiness fixes from a full audit. An unexpected error in the connection loop no longer leaves the service stuck with a tunnel reported as up: the tunnel is taken down and the connection restarted. A non UTF-8 character sent by an OpenVPN server no longer ends the session while leaving OpenVPN running. Changing the computer's clock no longer delays checks and retries, nor makes a healthy WireGuard tunnel look dead.</p>
+        <p>LAN sharing: the DHCP server is restarted if it stops. Also: a named pipe in place of config.json no longer blocks startup, a stop signal received while the log is being written no longer cuts the clean stop short, and the WireGuard bridge states plainly that the server did not answer in time.</p>
+      </description>
+    </release>
     <release version="5.0.0" date="2026-12-16">
       <description>
         <p>New optional package, katakomba-pont (amd64): the WireGuard-over-Tor bridge rewritten in Rust, under the same contract as the Python bridge, which stays as the fallback. In a benchmark it used about half the CPU per gigabyte and three to five times less memory; through Tor, throughput stays Tor's. The package is built in a pinned container, without network access, and the build is reproducible.</p>

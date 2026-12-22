@@ -57,6 +57,13 @@ class ErreurPont(Exception):
     pass
 
 
+def raison(e) -> str:
+    """Une erreur, pour le journal ; mêmes mots que le pont compilé."""
+    if isinstance(e, TimeoutError):
+        return "délai dépassé, pas de réponse"
+    return str(e)
+
+
 def lecture_exacte(sock):
     def lire(n):
         morceaux, reste = [], n
@@ -613,7 +620,7 @@ class Pont:
             try:
                 liaison, detail = self.emballage.ouvrir(self.socks)
             except (OSError, ErreurPont) as e:
-                self.journal(f"Échec : {e}")
+                self.journal(f"Échec : {raison(e)}")
                 self._prochain_essai = time.monotonic() + self._attente
                 self._attente = min(self._attente * 2, ATTENTE_MAX)
                 return None
@@ -642,7 +649,7 @@ class Pont:
                 if self._wg is not None:
                     self.udp.sendto(paquet, self._wg)
         except (OSError, ErreurPont, struct.error) as e:
-            self._fermer(liaison, e)
+            self._fermer(liaison, raison(e))
 
     def monter(self):
         """WireGuard → serveur.  Boucle principale, jusqu'à arreter()."""
@@ -664,7 +671,7 @@ class Pont:
             try:
                 liaison.envoyer(paquet)
             except (OSError, ErreurPont) as e:
-                self._fermer(liaison, e)
+                self._fermer(liaison, raison(e))
 
     def arreter(self):
         self._arret.set()

@@ -32,6 +32,8 @@ import time
 from constants import GROUPE_STATUT, STATUS_SOCKET, STATUS_SOCKET_LECTURE, VERSION
 from validation import exclusion_locale, verifier_exclusion
 
+from .core import horloge
+
 
 class StatusMixin:
 
@@ -53,14 +55,14 @@ class StatusMixin:
             "tor_bootstrap":  100 if self._tor_ready.is_set() else self._tor_bootstrap,
             "tunnel_up":      self._tunnel_up,
             "tunnel_iface":   self._tun_iface,
-            "tunnel_uptime":  int(time.time() - self._tunnel_up_time)
+            "tunnel_uptime":  int(horloge() - self._tunnel_up_time)
                               if self._tunnel_up and self._tunnel_up_time else 0,
             # Tunnel absent : depuis combien de secondes, et pour quelle
             # raison connue (re-tirage de circuit, relance, démarrage…).
             # `katakomba doctor` y reconnaît une reconnexion en cours plutôt
             # que d'afficher une panne et de conseiller un redémarrage.
             "tunnel_down_for":  0 if self._tunnel_up
-                                else int(time.time() - self._tunnel_down_at),
+                                else int(horloge() - self._tunnel_down_at),
             "reconnect_reason": "" if self._tunnel_up else self._reconnect_reason,
             "provider":       prov_name,
             # Transport de l'étape en cours (v4.0.0) : « wireguard » ou
@@ -91,9 +93,9 @@ class StatusMixin:
             # → secondes restantes ».  Sans cette exposition, un compte
             # relégué serait invisible et son absence inexplicable.
             "accounts_cooldown": {
-                str(cle[1] + 1): int(fin - time.time())
+                str(cle[1] + 1): int(fin - horloge())
                 for cle, fin in sorted(self._account_cooldown.items(), key=str)
-                if cle == self._cle_compte(cle[1]) and fin > time.time()
+                if cle == self._cle_compte(cle[1]) and fin > horloge()
             },
             "rx_kbs":         round(rx_kbs, 1),
             # Qualité du circuit mesurée à la connexion.  0 = pas de mesure
@@ -102,7 +104,7 @@ class StatusMixin:
             # à quel point le chiffre est ancien : la mesure est unique, un
             # circuit peut s'être dégradé depuis.
             "last_circuit_kbs": round(self._last_circuit_kbs, 1),
-            "last_circuit_age": int(time.time() - self._last_circuit_at)
+            "last_circuit_age": int(horloge() - self._last_circuit_at)
                                 if self._last_circuit_at else 0,
             "last_circuit_past": self._circuit_mesure_passee,
             # Latence médiane à l'ouverture d'une connexion (v4.8.0) ; 0 :

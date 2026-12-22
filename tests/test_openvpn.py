@@ -4,13 +4,13 @@ import os
 import pathlib
 import stat
 import tempfile
-import time
 import unittest
 
 import daemon.openvpn as m_openvpn
 import daemon.session as m_session
+from daemon.core import horloge
 from constants import DEFAULT_CONFIG
-from tests.helpers import (FakeDaemon, FakeProc, Recorder, no_sleep,
+from tests.helpers import (FakeDaemon, FakeProc, Recorder, fausse_horloge, no_sleep,
                            patched_run, patched_subprocess, provider)
 
 
@@ -437,20 +437,16 @@ class MeasureWarmupTest(unittest.TestCase):
         """Requêtes lentes : on s'arrête au budget, pas au nombre de salves."""
         d = FakeDaemon()
         seq = SequenceCurl([0] * 20)
-        vrai = m_openvpn.time.time
-        horloge = {"t": vrai()}
+        horloge = {"t": 1000.0}
         # Chaque requête « coûte » 30 s d'horloge : le budget saute vite.
         def faux_temps():
             return horloge["t"]
         def avance(*a, **k):
             horloge["t"] += 30
             return seq(*a, **k)
-        m_openvpn.time.time = faux_temps
-        try:
-            with patched_subprocess(m_session, avance), no_sleep(m_openvpn, m_session):
-                kbs = d._measure_tunnel_speed("tun0")
-        finally:
-            m_openvpn.time.time = vrai
+        with patched_subprocess(m_session, avance), no_sleep(m_session), \
+                fausse_horloge(faux_temps, m_session):
+            kbs = d._measure_tunnel_speed("tun0")
         self.assertEqual(kbs, -1.0)
         M = m_session.SessionMixin
         self.assertLess(seq.n_curl(), (M._SPEED_SAMPLES + 1) * 2,
@@ -727,7 +723,7 @@ class AccountCooldownTest(unittest.TestCase):
         d = self._daemon()
         d._mettre_en_quarantaine(3)
         self.assertGreater(d._cooldown_restant(3), 0)
-        d._account_cooldown[(0, 3)] = time.time() - 1     # échue
+        d._account_cooldown[(0, 3)] = horloge() - 1     # échue
         self.assertEqual(d._cooldown_restant(3), 0)
         d._plan_accounts()
         self.assertEqual(sorted(d._account_order), list(range(5)))
@@ -1213,8 +1209,9 @@ class LoopGuardTest(unittest.TestCase):
             raise RuntimeError("panne")
 
         d._vpn_loop_body = boom
-        with self.assertRaises(RuntimeError):
-            d._vpn_loop()
+        d._attendre = lambda s: False                 # arrêt demandé
+        d._incident_boucle = lambda e: None
+        d._vpn_loop()
         self.assertFalse(d._vpn_loop_active, "drapeau resté armé après exception")
 
 
@@ -1268,9 +1265,8 @@ class LastCircuitMeasureTest(unittest.TestCase):
 class CircuitMeasureInStatusTest(unittest.TestCase):
 
     def test_expose_dans_le_statut(self):
-        import time as _t
         d = FakeDaemon(config={"providers": []})
-        d._last_circuit_kbs, d._last_circuit_at = 592.4, _t.time() - 7200
+        d._last_circuit_kbs, d._last_circuit_at = 592.4, horloge() - 7200
         snap = d._status_snapshot()
         self.assertEqual(snap["last_circuit_kbs"], 592.4)
         self.assertAlmostEqual(snap["last_circuit_age"], 7200, delta=5)

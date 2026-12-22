@@ -220,14 +220,17 @@ class TorMixin:
             while True:
                 self._log("Démarrage de Tor …")
                 self._tor_bootstrap = 0
+                proc = None
                 try:
-                    self.tor_process = subprocess.Popen(
+                    proc = self.tor_process = subprocess.Popen(
                         cmd,
                         stdout=subprocess.PIPE,
                         stderr=subprocess.STDOUT,
                         text=True,
+                        encoding="utf-8",
+                        errors="replace",
                     )
-                    for line in self.tor_process.stdout:
+                    for line in proc.stdout:
                         line = line.strip()
                         if not line:
                             continue
@@ -253,7 +256,12 @@ class TorMixin:
                     self._log("tor introuvable.", "ERROR")
                     break
                 except Exception as e:
-                    self._log(f"Tor : {e}", "ERROR")
+                    self._log(f"Tor : {type(e).__name__} : {e}", "ERROR")
+                    # Plus personne ne lit sa sortie, et il tiendrait le port
+                    # du Tor suivant (v5.0.1).
+                    self._tor_ready.clear()
+                    if proc is not None:
+                        self._arreter_processus(proc)
 
                 if self._stop_tor_flag or self._stop_flag:
                     break

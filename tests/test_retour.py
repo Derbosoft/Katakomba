@@ -10,6 +10,7 @@ from unittest import mock
 import daemon.gestion_wg as m_gestion_wg
 import daemon.retour as m_retour
 import daemon.session as m_session
+from daemon.core import horloge
 from tests.helpers import FakeDaemon, FakeProc, no_sleep, provider, provider_wg
 
 REGLAGES = {"emballage": "mullvad", "serveur": "185.1.1.1:443"}
@@ -89,11 +90,12 @@ class SecoursTest(unittest.TestCase):
         d = daemon()
         d._cause_etape = "api_unreachable"
         d.tor_process = None
+        d._secours_depuis = horloge() - 1000
         st = d._status_snapshot()
         self.assertEqual((st["stage_rank"], st["stage_count"], st["transport"]),
                          (2, 2, "openvpn"))
         self.assertEqual(st["fallback"]["reason"], "api_unreachable")
-        self.assertEqual(st["fallback"]["since"], 1000)
+        self.assertAlmostEqual(st["fallback"]["since"], time.time() - 1000, delta=5)
         json.dumps(st)
 
     def test_premiere_cause_gardee(self):
@@ -172,7 +174,7 @@ class DuTest(unittest.TestCase):
 
     def due(self, **config):
         d = daemon(**config)
-        d._retour_prochain = time.time() - 1
+        d._retour_prochain = horloge() - 1
         return d
 
     def test_due(self):
@@ -181,8 +183,8 @@ class DuTest(unittest.TestCase):
     def test_premiere_sonde_apres_un_intervalle(self):
         d = daemon()
         self.assertFalse(d._retour_du())
-        self.assertGreaterEqual(d._retour_prochain, time.time() + 29 * 60)
-        self.assertLessEqual(d._retour_prochain, time.time() + 41 * 60)
+        self.assertGreaterEqual(d._retour_prochain, horloge() + 29 * 60)
+        self.assertLessEqual(d._retour_prochain, horloge() + 41 * 60)
 
     def test_etale_sur_le_parc(self):
         d = daemon()
@@ -256,7 +258,7 @@ class SondeTest(unittest.TestCase):
         self.assertIsNone(d._retour_vers)
         self.assertFalse(d.openvpn_process.terminated, "tunnel coupé pour rien")
         self.assertEqual(d._cause_etape, m_gestion_wg.CAUSE_SERVEURS)
-        self.assertGreater(d._retour_prochain, time.time())
+        self.assertGreater(d._retour_prochain, horloge())
 
     def test_sans_reglages_cause_mise_a_jour(self):
         d = daemon()

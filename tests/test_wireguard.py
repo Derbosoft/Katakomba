@@ -15,6 +15,7 @@ from unittest import mock
 
 import daemon.session as m_session
 import daemon.wireguard as m_wireguard
+from daemon.core import horloge
 from tests.helpers import (FakeDaemon, FakeProc, Recorder, no_sleep,
                            patched_run, patched_subprocess, provider_wg)
 from validation import analyser_wg, conf_wg_noyau
@@ -751,7 +752,7 @@ class TunnelActifTest(unittest.TestCase):
         for nom in ("_apply_vpn_dns", "_apply_dns_split", "_ipv6_block_on",
                     "_circuit_quality_check"):
             setattr(d, nom, (lambda n: lambda: d.appels.append(n))(nom))
-        d._account_cooldown[(0, 0, "wireguard")] = time.time() + 900
+        d._account_cooldown[(0, 0, "wireguard")] = horloge() + 900
         d._auth_passes = 1
         self.assertTrue(d._tunnel_actif(analyser_wg(PROTON)[0]))
         tunnel = d.appels[0][1]
@@ -874,7 +875,7 @@ class RemesureTest(unittest.TestCase):
     def _daemon(self, minutes, conclu_il_y_a):
         d = FakeDaemon(config={"circuit_recheck_min": minutes})
         d._circuit_controle_fait = True
-        d._circuit_conclu_at = time.time() - conclu_il_y_a
+        d._circuit_conclu_at = horloge() - conclu_il_y_a
         return d
 
     def test_une_mesure_par_demarrage_par_defaut(self):
@@ -941,7 +942,7 @@ class RemesureTest(unittest.TestCase):
         d._measure_tunnel_speed = lambda iface="", still_valid=None: 400.0
         with no_sleep(m_session, m_wireguard):
             d._circuit_quality_check()
-        self.assertAlmostEqual(d._circuit_conclu_at, time.time(), delta=5)
+        self.assertAlmostEqual(d._circuit_conclu_at, horloge(), delta=5)
 
 
 class CircuitQualityTest(unittest.TestCase):

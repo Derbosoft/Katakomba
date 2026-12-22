@@ -14,7 +14,7 @@ import threading
 from validation import interface_lan_admissible, verifier_dns, verifier_exclusion
 
 from .core import (
-    _run,
+    _run, horloge,
     KILL_CHAINS, KS6_CHAIN, KS6_FWD_CHAIN, KS_LAN_CHAIN, KS_LAN_DNS_CHAIN,
     KS_LAN_MSS_CHAIN,
     LAN_DNSMASQ_PID, TOR_USER, TUN_CHAINS, TUN_IFACE, VPN_CHAINS, VPN_USER, WG_CHAINS,
@@ -931,26 +931,56 @@ class FirewallMixin:
             f"--pid-file={LAN_DNSMASQ_PID}",
         ]
 
-        def _run_dns():
+        with self._dhcp_verrou:
+            self._dhcp_voulu = (iface, gw, net)
+            self._dhcp_lance_a = horloge()
             try:
-                proc = subprocess.Popen(
+                proc = self._dnsmasq_proc = subprocess.Popen(
                     cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                self._dnsmasq_proc = proc
-                self._log(f"dnsmasq DHCP démarré : {iface} ({dhcp_start}–{dhcp_end}).", "OK")
-                proc.wait()
-                self._log("dnsmasq terminé.", "WARN")
-                LAN_DNSMASQ_PID.unlink(missing_ok=True)
             except Exception as ex:
+                self._dnsmasq_proc = None
                 self._log(f"dnsmasq : {ex}", "ERROR")
+                return
+        self._log(f"dnsmasq DHCP démarré : {iface} ({dhcp_start}–{dhcp_end}).", "OK")
 
-        threading.Thread(target=_run_dns, daemon=True).start()
+        def _attendre_dns():
+            proc.wait()
+            self._log("dnsmasq terminé.", "WARN")
+
+        threading.Thread(target=_attendre_dns, daemon=True).start()
+
+    # Relance d'un dnsmasq mort : tout de suite, puis au bout de 30 s, délai
+    # doublé tant qu'il ne tient pas (port pris par un autre serveur DHCP…).
+    _DHCP_DELAI, _DHCP_DELAI_MAX, _DHCP_STABLE = 30, 960, 300
+
+    def _verifier_dhcp(self):
+        """Relance le serveur DHCP du partage LAN s'il est mort (v5.0.1) :
+        rien ne le remarquait, et les clients perdaient leur adresse à la fin
+        du bail.  Par la surveillance, toutes les 30 s."""
+        with self._dhcp_verrou:
+            proc = self._dnsmasq_proc
+            if (not self._dhcp_voulu or self._stop_flag
+                    or (proc is not None and proc.poll() is None)):
+                return
+            tenu = horloge() - self._dhcp_lance_a
+            if tenu >= max(self._DHCP_STABLE, 2 * self._dhcp_delai):
+                self._dhcp_delai = 0              # il avait tenu : incident isolé
+            if tenu < self._dhcp_delai:
+                return
+            self._dhcp_delai = min(self._DHCP_DELAI_MAX,
+                                   max(self._DHCP_DELAI, 2 * self._dhcp_delai))
+            code = "pas lancé" if proc is None else f"code de sortie {proc.poll()}"
+            self._log(f"Partage LAN : serveur DHCP arrêté ({code}) — relance.", "WARN")
+            self._dhcp_lance_a = horloge()        # même si le lancement échoue
+            self._start_lan_dnsmasq(*self._dhcp_voulu)
 
     def _stop_lan_dnsmasq(self):
-        proc = self._dnsmasq_proc
-        if proc and proc.poll() is None:
-            try:
-                proc.terminate()
-            except Exception:
-                pass
-        self._dnsmasq_proc = None
-        LAN_DNSMASQ_PID.unlink(missing_ok=True)
+        with self._dhcp_verrou:
+            proc, self._dnsmasq_proc = self._dnsmasq_proc, None
+            self._dhcp_voulu, self._dhcp_delai = None, 0
+            if proc and proc.poll() is None:
+                try:
+                    proc.terminate()
+                except Exception:
+                    pass
+            LAN_DNSMASQ_PID.unlink(missing_ok=True)

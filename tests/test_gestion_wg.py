@@ -15,6 +15,7 @@ from unittest import mock
 
 import daemon.gestion_wg as m_gestion_wg
 import daemon.session as m_session
+from daemon.core import horloge
 import ivpn
 from tests.helpers import FakeDaemon, no_sleep
 
@@ -203,7 +204,7 @@ class SessionTest(Base):
         d, p = self.daemon(api)
         self.assertEqual(d._wg_gere_reglages(p, 0)[2], "indisponible")
         self.assertEqual(api.actions(), ["nouvelle"], "les autres comptes martelés")
-        self.assertGreater(d._wg_pauses["ivpn"] - time.time(), m_gestion_wg.PAUSE_API)
+        self.assertGreater(d._wg_pauses["ivpn"] - horloge(), m_gestion_wg.PAUSE_API)
 
     def test_api_injoignable(self):
         api = FausseApi({compte(0): 1}, reseau=True)
@@ -683,7 +684,7 @@ class MullvadTest(Base):
         self.assertEqual(d._wg_gere_reglages(p, 0)[2], "indisponible")
         self.assertEqual(api.total(), 0)
         self.assertEqual(d._wg_cause, m_gestion_wg.CAUSE_EXPIRE)
-        self.assertGreater(d._wg_pauses["mullvad"], time.time())
+        self.assertGreater(d._wg_pauses["mullvad"], horloge())
 
     def test_compte_expire_le_suivant_sert(self):
         api = FauxMullvad([numero(0), numero(1)])

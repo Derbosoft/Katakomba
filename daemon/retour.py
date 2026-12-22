@@ -26,6 +26,7 @@ import random
 import threading
 import time
 
+from .core import horloge
 from .gestion_wg import CAUSE_INCONNUE, CAUSE_SERVEURS, service_gere
 
 RETOUR_DEFAUT = 30              # minutes entre deux sondes
@@ -47,7 +48,7 @@ class RetourMixin:
             self._retour_prochain = 0.0
             return
         if not self._secours_depuis:
-            self._secours_depuis = time.time()
+            self._secours_depuis = horloge()
             self._log(f"Mode secours : étape {self._rang_etape()}/{len(self._etapes())} "
                       f"({self._cause_etape or CAUSE_INCONNUE}).", "WARN")
 
@@ -55,9 +56,12 @@ class RetourMixin:
         """Pour le statut : {} hors secours."""
         if not self._secours_depuis:
             return {}
-        return {"since": int(self._secours_depuis),
+        # Des dates pour le lecteur, tirées de l'horloge des durées.
+        vers_date = time.time() - horloge()
+        return {"since": round(self._secours_depuis + vers_date),
                 "reason": self._cause_etape or CAUSE_INCONNUE,
-                "next_try": int(self._retour_prochain)}
+                "next_try": (round(self._retour_prochain + vers_date)
+                             if self._retour_prochain else 0)}
 
     # ── Sonde ────────────────────────────────────────────────────────────────
 
@@ -78,7 +82,7 @@ class RetourMixin:
 
     def _planifier_retour(self):
         attente = self._retour_minutes() * 60
-        self._retour_prochain = time.time() + attente * (1 + random.uniform(0, RETOUR_ALEA))
+        self._retour_prochain = horloge() + attente * (1 + random.uniform(0, RETOUR_ALEA))
 
     def _retour_du(self) -> bool:
         """Une sonde est-elle due ?  Appelé par la surveillance, toutes les 3 s."""
@@ -90,7 +94,7 @@ class RetourMixin:
         if not self._retour_prochain:
             self._planifier_retour()         # la première vient après un intervalle
             return False
-        return time.time() >= self._retour_prochain
+        return horloge() >= self._retour_prochain
 
     def _lancer_sonde(self):
         """Dans son propre thread : la surveillance ne doit jamais attendre."""

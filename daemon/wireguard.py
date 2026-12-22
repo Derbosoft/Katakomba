@@ -40,8 +40,8 @@ import time
 from pathlib import Path
 
 from .core import (
-    _run, _read_regular, _write_private, PONT_BINAIRE, PONT_ECOUTE, PONT_PATTERN, PONT_SONDE,
-    SCRIPT_DIR, TUN_SONDE, WG_CONF_RUN, WG_CONF_SONDE, WG_MTU_DEFAUT,
+    _run, _read_regular, _write_private, horloge, PONT_BINAIRE, PONT_ECOUTE, PONT_PATTERN,
+    PONT_SONDE, SCRIPT_DIR, TUN_SONDE, WG_CONF_RUN, WG_CONF_SONDE, WG_MTU_DEFAUT,
     WG_PORT, WG_PORT_SONDE,
 )
 from .gestion_wg import SERVEURS_GERES, service_gere
@@ -281,7 +281,7 @@ class WireGuardMixin:
             (self._sonde_pret if sonde else self._pont_pret).wait(PONT_PRET_DELAI)
             if not (self._sonde_ecoute if sonde else self._pont_ecoute).is_set():
                 code = proc.poll()
-                self._arreter_pont(proc)
+                self._arreter_processus(proc)
                 self._ecarter_binaire("muet", (
                     f"muet au démarrage (pas d'« Écoute UDP » en {PONT_PRET_DELAI} s)"
                     if code is None else f"arrêté au démarrage (code de sortie {code})"))
@@ -343,7 +343,7 @@ class WireGuardMixin:
         return proc
 
     @staticmethod
-    def _arreter_pont(proc):
+    def _arreter_processus(proc):
         if proc.poll() is None:
             proc.terminate()
             try:
@@ -377,14 +377,31 @@ class WireGuardMixin:
 
     def _poignee_age(self, tun=None):
         """Secondes depuis la dernière poignée de main WireGuard, None si
-        aucune n'a encore réussi."""
-        r = _run("wg", "show", tun or self._tun_iface, "latest-handshakes")
+        aucune n'a encore réussi.
+
+        wg en donne la date, à l'heure de la machine.  Si celle-ci saute,
+        l'âge calculé avec elle est faux : une heure d'avance, et un tunnel
+        sain passait pour mort.  La date ne sert donc qu'à reconnaître une
+        poignée de main nouvelle ; l'âge se compte ensuite à horloge()
+        (v5.0.1).  Nouvelle, elle est forcément postérieure au relevé
+        précédent : cela borne l'âge de départ."""
+        tun = tun or self._tun_iface
+        r = _run("wg", "show", tun, "latest-handshakes")
         if r.returncode != 0:
             return None
         for ligne in r.stdout.decode(errors="ignore").splitlines():
             champs = ligne.split()
-            if len(champs) == 2 and champs[1].isdigit() and int(champs[1]) > 0:
-                return max(0.0, time.time() - int(champs[1]))
+            if len(champs) != 2 or not champs[1].isdigit():
+                continue
+            date, maintenant = int(champs[1]), horloge()
+            vue, instant, releve = self._poignees.get(tun, (0, 0.0, None))
+            if date and date != vue:
+                age = max(0.0, time.time() - date)
+                if releve is not None:
+                    age = min(age, maintenant - releve)
+                instant = maintenant - age
+            self._poignees[tun] = (date, instant, maintenant)
+            return maintenant - instant if date else None
         return None
 
     def _sonder_poignee(self, reglages: dict, uid: int, gid: int) -> bool:
@@ -409,7 +426,7 @@ class WireGuardMixin:
         finally:
             _run("ip", "link", "del", "dev", TUN_SONDE)
             if proc:
-                self._arreter_pont(proc)
+                self._arreter_processus(proc)
 
     def _tunnel_actif(self, reglages: dict) -> bool:
         """Première poignée de main réussie : routes, DNS, et tout ce qui
@@ -452,7 +469,7 @@ class WireGuardMixin:
             return "interface"
         issue = self._configurer_wg(reglages)
         if issue:
-            self._arreter_pont(proc)
+            self._arreter_processus(proc)
             return issue
 
         def continuer():
@@ -478,12 +495,12 @@ class WireGuardMixin:
                     self._log("WireGuard : plus de poignée de main depuis "
                               f"{POIGNEE_PERIMEE} s — tunnel mort.", "WARN")
                     break
-            self._tunnel_down_at = time.time()
+            self._tunnel_down_at = horloge()
             if not self._reconnect_reason:
                 self._reconnect_reason = "connexion VPN interrompue"
         if proc.poll() is not None and not (self._stop_vpn or self._stop_flag):
             self._pont_mort_seul(proc)
-        self._arreter_pont(proc)
+        self._arreter_processus(proc)
         self._tunnel_up = False
         self._revert_vpn_dns()
         self._demonter_tunnel()

@@ -24,10 +24,12 @@ empreinte() {
         ip -4 rule show 2>/dev/null
         ip -br link show 2>/dev/null
         resolvectl status 2>/dev/null | grep -E 'DNS Servers|DNS Domain|Default Route'
+        # La configuration installée non plus ne doit pas bouger.
+        find /etc/katakomba -printf 'config %p %s %T+\n' 2>/dev/null
     } | sort
 }
 
-echo "── Empreinte réseau avant ──────────────────────────────"
+echo "── Empreinte machine avant ─────────────────────────────"
 AVANT="$(empreinte)"
 echo "$AVANT" | wc -l | xargs printf "  %s lignes d'état relevées\n"
 echo
@@ -42,12 +44,12 @@ python3 -W ignore::ResourceWarning -m unittest "${ARGS[@]}"
 RC=$?
 
 echo
-echo "── Empreinte réseau après ──────────────────────────────"
+echo "── Empreinte machine après ─────────────────────────────"
 APRES="$(empreinte)"
 if [ "$AVANT" == "$APRES" ]; then
     echo "  Identique : la suite n'a rien modifié sur la machine."
 else
-    echo "  ⚠  L'ÉTAT RÉSEAU A CHANGÉ pendant les tests :"
+    echo "  ⚠  L'ÉTAT DE LA MACHINE A CHANGÉ pendant les tests :"
     diff <(echo "$AVANT") <(echo "$APRES") | sed 's/^/    /'
     echo "  (un changement d'IP de tunnel ou de compteur peut être normal si"
     echo "   le daemon a reconnecté pendant l'exécution — vérifiez le diff)"

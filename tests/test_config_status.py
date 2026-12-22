@@ -3,10 +3,10 @@
 import json
 import pathlib
 import tempfile
-import time
 import unittest
 
 import daemon.core as m_core
+from daemon.core import horloge
 from constants import DEFAULT_CONFIG
 from tests.helpers import FakeDaemon, provider
 
@@ -213,7 +213,7 @@ class StatusSnapshotTest(unittest.TestCase):
 
     def test_quarantaine_echue_absente_du_statut(self):
         d = FakeDaemon(config={"providers": [provider("vpn-a", 3)]})
-        d._account_cooldown[(0, 1)] = time.time() - 1
+        d._account_cooldown[(0, 1)] = horloge() - 1
         self.assertEqual(d._status_snapshot()["accounts_cooldown"], {})
 
     def test_quarantaine_d_un_autre_fournisseur_non_melangee(self):
@@ -320,7 +320,7 @@ class ReconnexionDansLeStatutTest(unittest.TestCase):
     def test_tunnel_absent_duree_et_raison(self):
         d = FakeDaemon(config={"providers": []})
         d._tunnel_up = False
-        d._tunnel_down_at = time.time() - 5
+        d._tunnel_down_at = horloge() - 5
         d._reconnect_reason = "circuit Tor trop lent, nouveau tirage"
         snap = d._status_snapshot()
         self.assertIn(snap["tunnel_down_for"], (5, 6))

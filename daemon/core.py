@@ -171,6 +171,34 @@ REPAIR_THRESHOLD  = 3   # full_restarts consécutifs avant réparation d'urgence
 # le tue au bout de 90 s.  30 s laisse une marge large aux commandes lentes
 # mais saines (« systemctl stop tor »).
 RUN_TIMEOUT = 30
+CONFIG_TAILLE = 16_000_000    # octets ; un config.json réel en fait quelques Ko
+
+# Horloge des durées et des délais (v5.0.1).  time.time() saute quand l'heure
+# de la machine est corrigée (NTP, réglage à la main) : reculée d'une heure,
+# elle repoussait d'autant les sondes et les reprises ; avancée, elle faisait
+# passer un tunnel sain pour mort.  CLOCK_BOOTTIME ne saute jamais, et compte
+# la veille de la machine, que CLOCK_MONOTONIC ignore : au réveil, un délai
+# est bien échu.  time.time() reste pour les dates (disque, API, affichage).
+_lire_horloge = time.clock_gettime
+_BOOTTIME = getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC)
+
+
+def horloge() -> float:
+    """Secondes depuis le démarrage de la machine, veille comprise."""
+    return _lire_horloge(_BOOTTIME)
+
+
+def _ecrire_journal(ligne: str):
+    """Une ligne au journal, y compris depuis le traitement d'un signal : si
+    le signal a interrompu une écriture, print() lève RuntimeError (« reentrant
+    call »), et l'arrêt propre s'arrêtait là (v5.0.1)."""
+    try:
+        print(ligne, flush=True)
+    except RuntimeError:
+        try:
+            os.write(1, (ligne + "\n").encode(errors="replace"))
+        except OSError:
+            pass
 
 
 def _run(*cmd, entree=None) -> subprocess.CompletedProcess:
@@ -184,9 +212,8 @@ def _run(*cmd, entree=None) -> subprocess.CompletedProcess:
         return subprocess.run(argv, capture_output=True, timeout=RUN_TIMEOUT,
                               input=entree)
     except subprocess.TimeoutExpired:
-        print(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] [WARN ] Commande "
-              f"interrompue après {RUN_TIMEOUT} s : {' '.join(argv)[:120]}",
-              flush=True)
+        _ecrire_journal(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] [WARN ] Commande "
+                        f"interrompue après {RUN_TIMEOUT} s : {' '.join(argv)[:120]}")
         return subprocess.CompletedProcess(argv, 124, b"", b"timeout")
 
 def _ensure_private_dir(d: Path, mode: int = 0o700, gid=None):
@@ -340,7 +367,14 @@ class DaemonCore:
         self._lan_gw             = ""    # passerelle : le DNS donné aux clients
         self._lan_dns            = ""    # DNS du VPN vers lequel il est redirigé
         self._lan_mss            = 0     # MSS imposé aux clients ; 0 : aucun
+        # DHCP du partage : processus, réglages pour le relancer s'il meurt
+        # (_verifier_dhcp), date du dernier lancement, délai avant le suivant.
+        # Lancé par la boucle VPN, relancé par la surveillance.
         self._dnsmasq_proc       = None
+        self._dhcp_voulu         = None
+        self._dhcp_lance_a       = 0.0
+        self._dhcp_delai         = 0
+        self._dhcp_verrou        = threading.RLock()
 
         self._current_provider_idx = 0
         # Transport de l'étape en cours chez ce fournisseur : « wireguard » ou
@@ -356,6 +390,9 @@ class DaemonCore:
         self._wg_etats             = {}
         self._wg_hotes             = []
         self._wg_dernier           = ""
+        # Par interface : dernière poignée de main vue, son instant et celui
+        # du dernier relevé, à l'horloge des durées (_poignee_age).
+        self._poignees             = {}
         self._wg_liste_douteuse    = False
         self._wg_code              = 0
         self._wg_cause             = ""     # code de raison pour le statut
@@ -441,7 +478,7 @@ class DaemonCore:
         # Tunnel absent : depuis quand, et pourquoi.  Exposé au statut pour
         # que `katakomba doctor` distingue une reconnexion en cours — voulue,
         # quelques secondes — d'une panne.  Raison vide : aucune connue.
-        self._tunnel_down_at   = time.time()
+        self._tunnel_down_at   = horloge()
         self._reconnect_reason = "démarrage du service"
 
         self._orig_gw    = None
@@ -483,8 +520,10 @@ class DaemonCore:
         CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         if CONFIG_FILE.exists():
             try:
-                with open(CONFIG_FILE) as f:
-                    loaded = json.load(f)
+                # Fichier ordinaire seulement (v5.0.1) : un tube à sa place
+                # bloquait le démarrage.  Un lien reste suivi, comme avant.
+                loaded = json.loads(_read_regular(os.path.realpath(CONFIG_FILE),
+                                                  CONFIG_TAILLE))
                 if not isinstance(loaded, dict):
                     raise ValueError("config.json ne contient pas un objet JSON")
                 return self._typer_config({**defaults, **loaded})
@@ -558,16 +597,17 @@ class DaemonCore:
 
     def _log(self, msg: str, level: str = "INFO"):
         ts = time.strftime("%Y-%m-%d %H:%M:%S")
-        print(f"[{ts}] [{level:5s}] {msg}", flush=True)
+        _ecrire_journal(f"[{ts}] [{level:5s}] {msg}")
 
     # ── Signal ────────────────────────────────────────────────────────────────
 
     def handle_signal(self, signum, _frame):
-        _sd_notify("STOPPING=1")
-        self._log(f"Signal {signum} reçu — arrêt propre …", "WARN")
+        # Les drapeaux d'abord : quoi qu'il arrive ensuite, les boucles s'arrêtent.
         self._stop_flag     = True
         self._stop_vpn      = True
         self._stop_tor_flag = True
+        _sd_notify("STOPPING=1")
+        self._log(f"Signal {signum} reçu — arrêt propre …", "WARN")
         self._stop_vpn_process()
         self._liberer_compte()
         self._stop_tor()
@@ -587,8 +627,7 @@ class DaemonCore:
         if not os.environ.get("NOTIFY_SOCKET"):
             self._kill_switch_off()
         self._stop_status_server()
-        if AUTH_TMP.exists():
-            AUTH_TMP.unlink()
+        AUTH_TMP.unlink(missing_ok=True)
         self._log("Daemon arrêté proprement.", "OK")
         sys.exit(0)
 
@@ -681,9 +720,9 @@ class DaemonCore:
         """Attend le bootstrap Tor : événement posé par le parsing stdout,
         doublé d'un sondage du ControlPort (GETINFO status/bootstrap-phase),
         plus fiable que la seule détection de « Bootstrapped 100% »."""
-        deadline  = time.time() + timeout
+        deadline  = horloge() + timeout
         last_prog = -1
-        while time.time() < deadline and not self._stop_flag:
+        while horloge() < deadline and not self._stop_flag:
             # Le bootstrap peut durer plusieurs minutes : on maintient le
             # watchdog systemd pendant cette attente (sinon WatchdogSec
             # tuerait un démarrage parfaitement sain).

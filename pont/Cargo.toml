@@ -3,7 +3,7 @@
 # Version : celle de Katakomba (constants.py), ici et dans Cargo.lock.
 [package]
 name = "katakomba-pont"
-version = "5.0.0"
+version = "5.0.1"
 edition = "2021"
 license = "GPL-3.0-only"
 description = "Pont WireGuard (UDP) → Tor → WireGuard emballé dans du TCP"

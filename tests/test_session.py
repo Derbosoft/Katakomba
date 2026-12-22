@@ -10,6 +10,7 @@ import unittest
 import unittest.mock
 
 import daemon.session as m_session
+from daemon.core import horloge
 from tests.helpers import FakeDaemon, FakeProc, no_sleep, provider, provider_wg
 
 
@@ -258,7 +259,7 @@ class EtapeTest(unittest.TestCase):
     def test_quarantaine_expire(self):
         d = FakeDaemon(config={"providers": [provider_wg("m", 2)]})
         d._entrer_fournisseur(0)
-        d._account_cooldown[(0, 0, "wireguard")] = time.time() - 1
+        d._account_cooldown[(0, 0, "wireguard")] = horloge() - 1
         self.assertEqual(d._cooldown_restant(0), 0)
 
 

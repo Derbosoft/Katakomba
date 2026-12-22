@@ -16,10 +16,9 @@ l'adresse et les routes (NetworkMixin._monter_tunnel).
 import os
 import re
 import subprocess
-import time
 
 from .core import (
-    _run, _deobf, _read_regular, _write_private, AUTH_TMP, OVPN_RUN,
+    _run, _deobf, _read_regular, _write_private, horloge, AUTH_TMP, OVPN_RUN,
     OPENVPN_PATTERN, SCRIPT_DIR, VPN_USER,
 )
 from validation import analyser_ovpn, analyser_push, chemin_fournisseur_sur, preparer_copie_ovpn
@@ -62,8 +61,7 @@ class OpenVPNMixin:
             # Orphelin d'une session précédente, reconnu à sa ligne de
             # commande — jamais un autre OpenVPN de la machine.
             _run("pkill", "-f", OPENVPN_PATTERN)
-        if AUTH_TMP.exists():
-            AUTH_TMP.unlink()
+        AUTH_TMP.unlink(missing_ok=True)
 
     def _get_active_creds(self):
         providers = self.config.get("providers", [])
@@ -163,8 +161,7 @@ class OpenVPNMixin:
             return "refus"
         self._write_auth_tmp(username, password, vpn_uid, vpn_gid)
         if not self._creer_tun(VPN_USER):
-            if AUTH_TMP.exists():
-                AUTH_TMP.unlink()
+            AUTH_TMP.unlink(missing_ok=True)
             return "interface"
 
         cmd = [
@@ -212,14 +209,19 @@ class OpenVPNMixin:
         self._tunnel_up   = False
         self._auth_failed = False
         self._vpn_dns_ips = []
+        proc = None
         try:
-            self.openvpn_process = subprocess.Popen(
+            # errors="replace" (v5.0.1) : OpenVPN recopie dans sa sortie des
+            # octets choisis par le serveur ; un seul hors UTF-8 faisait
+            # abandonner la session.
+            proc = self.openvpn_process = subprocess.Popen(
                 cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                encoding="utf-8", errors="replace",
                 user=vpn_uid, group=vpn_gid, extra_groups=[], cwd="/",
                 env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"})
 
             pousse = []        # options du PUSH_REPLY (éventuellement en plusieurs messages)
-            for line in self.openvpn_process.stdout:
+            for line in proc.stdout:
                 line = line.strip()
                 if not line:
                     continue
@@ -258,7 +260,7 @@ class OpenVPNMixin:
                         self._vpn_dns_ips = list(reglages["dns"])
                         if not self._monter_tunnel(reglages):
                             self._reconnect_reason = "tunnel impossible à monter"
-                            self.openvpn_process.terminate()
+                            proc.terminate()
                             continue
                         tunnel_up = True
                         self._tunnel_monte()
@@ -270,23 +272,26 @@ class OpenVPNMixin:
                 else:
                     self._log(f"[openvpn] {line}")
 
-            if tunnel_up:
-                self._tunnel_down_at = time.time()
-                if not self._reconnect_reason:
-                    self._reconnect_reason = "connexion VPN interrompue"
-            self._tunnel_up = False
-            self._revert_vpn_dns()
-            self._demonter_tunnel()
-            self._log("Processus OpenVPN terminé.", "WARN")
-
-        except FileNotFoundError:
-            self._log("openvpn introuvable : sudo apt install openvpn", "ERROR")
-            return "absent"
         except Exception as e:
-            self._log(f"OpenVPN : {e}", "ERROR")
+            if proc is None and isinstance(e, FileNotFoundError):
+                self._log("openvpn introuvable : sudo apt install openvpn", "ERROR")
+                return "absent"
+            self._log(f"OpenVPN : {type(e).__name__} : {e}", "ERROR")
+            # Plus personne ne lit sa sortie : le laisser tourner garderait la
+            # place du compte, et un tunnel annoncé actif (v5.0.1).
+            if proc is not None:
+                self._arreter_processus(proc)
         finally:
-            if AUTH_TMP.exists():
-                AUTH_TMP.unlink()
+            AUTH_TMP.unlink(missing_ok=True)
+
+        if tunnel_up:
+            self._tunnel_down_at = horloge()
+            if not self._reconnect_reason:
+                self._reconnect_reason = "connexion VPN interrompue"
+        self._tunnel_up = False
+        self._revert_vpn_dns()
+        self._demonter_tunnel()
+        self._log("Processus OpenVPN terminé.", "WARN")
 
         if self._stop_vpn or self._stop_flag:
             return "arret"

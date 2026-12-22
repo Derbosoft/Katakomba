@@ -10,9 +10,9 @@ import subprocess
 import sys
 import time
 
-from .core import (_run, _read_regular, _sd_notify, _write_private, CONN_FAIL_MAX,
-                   REPAIR_THRESHOLD, REPRISES_FILE, REPRISES_MEMOIRE, SCRIPT_DIR,
-                   TUN_IFACE)
+from .core import (_run, _read_regular, _sd_notify, _write_private, horloge,
+                   CONN_FAIL_MAX, REPAIR_THRESHOLD, REPRISES_FILE, REPRISES_MEMOIRE,
+                   SCRIPT_DIR, TUN_IFACE)
 
 
 class WatchdogMixin:
@@ -85,10 +85,10 @@ class WatchdogMixin:
                     return True
                 if err in (errno.EINPROGRESS, errno.EWOULDBLOCK, errno.EALREADY):
                     en_cours.append(s)
-            debut = time.time()
+            debut = horloge()
             fin = debut + self._CONN_TIMEOUT
             while en_cours:
-                reste = fin - time.time()
+                reste = fin - horloge()
                 if reste <= 0:
                     return False
                 _, prets, _ = select.select([], en_cours, [], reste)
@@ -96,7 +96,7 @@ class WatchdogMixin:
                     return False
                 for s in prets:
                     if s.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR) == 0:
-                        duree = time.time() - debut
+                        duree = horloge() - debut
                         if duree >= self._SONDE_LENTE:
                             # Trace pour le diagnostic (v4.9.1) : un circuit
                             # lent à répondre passe la sonde sans rien dire.
@@ -120,7 +120,7 @@ class WatchdogMixin:
             return True                  # des envois restés sans réponse
         if self._derniere_preuve <= self._tunnel_up_time:
             return True                  # rien de vérifié pour ce tunnel
-        return time.time() - self._derniere_preuve >= self._CONN_REPOS
+        return horloge() - self._derniere_preuve >= self._CONN_REPOS
 
     def _connectivite_prouvee(self):
         """Seule une connectivité vérifiée — par une sonde, ou par du trafic
@@ -128,7 +128,7 @@ class WatchdogMixin:
         self._conn_fail_count      = 0
         self._full_restart_count   = 0
         self._light_restart_done   = False
-        self._derniere_preuve      = time.time()
+        self._derniere_preuve      = horloge()
         if self._reprises_sans_succes:
             self._solder_reprises()
 
@@ -199,7 +199,7 @@ class WatchdogMixin:
         self._reconnect_tor_count  = 0
         self._tunnel_up            = False
         self._tunnel_up_time       = 0.0
-        self._tunnel_down_at       = time.time()
+        self._tunnel_down_at       = horloge()
         self._tun_iface            = TUN_IFACE
         # _light_restart_done reste armé : la panne n'est pas finie tant
         # qu'aucune connectivité n'a été VÉRIFIÉE.  Le réarmer ici faisait
@@ -253,12 +253,13 @@ class WatchdogMixin:
         self._reprises_sans_succes += 1
         delai = min(self._REPRISE_DELAI_MAX,
                     self._REPRISE_DELAI * 2 ** (self._reprises_sans_succes - 1))
-        self._reprise_pas_avant = time.time() + delai
+        self._reprise_pas_avant = horloge() + delai
         # Sur disque : la réparation d'urgence fait relancer le daemon par
         # systemd, qui repartirait sinon à 30 s, quatre reprises sur cinq.
+        # En dates : l'horloge des durées repart à zéro avec la machine.
         try:
             _write_private(REPRISES_FILE, json.dumps({
-                "n": self._reprises_sans_succes, "pas_avant": self._reprise_pas_avant,
+                "n": self._reprises_sans_succes, "pas_avant": time.time() + delai,
                 "le": time.time()}) + "\n", dir_mode=0o755)
         except OSError:
             pass
@@ -273,7 +274,8 @@ class WatchdogMixin:
         if not 0 <= time.time() - le <= REPRISES_MEMOIRE or not 0 < n < 1000:
             return
         self._reprises_sans_succes = n
-        self._reprise_pas_avant = min(pas_avant, le + self._REPRISE_DELAI_MAX)
+        reste = min(pas_avant, le + self._REPRISE_DELAI_MAX) - time.time()
+        self._reprise_pas_avant = horloge() + max(0.0, reste)
         self._log(f"Watchdog : panne en cours avant le redémarrage du service "
                   f"({n} reprise(s) sans succès) — délai entre reprises conservé.",
                   "WARN")
@@ -285,7 +287,7 @@ class WatchdogMixin:
 
     def _reprise_differee(self) -> bool:
         """Une reprise attend la fin de son délai (voir _noter_reprise)."""
-        return time.time() < self._reprise_pas_avant
+        return horloge() < self._reprise_pas_avant
 
     def _entretien_routage(self) -> bool:
         """Repose routes, règles et adresse LAN effacées par un tiers.  Les
@@ -302,7 +304,7 @@ class WatchdogMixin:
         self._noter_reprise()
         if not self._light_restart_done and self._tor_is_healthy():
             self._light_restart_done = True
-            self._light_restart_at   = time.time()
+            self._light_restart_at   = horloge()
             self._light_restart_count += 1
             self._log("Watchdog : Tor est sain — relance du VPN seul, sur "
                       "un circuit neuf …", "WARN")
@@ -372,10 +374,12 @@ class WatchdogMixin:
             # boucle VPN ne tourne (et reconnexion auto active), on sort au
             # bout de 2 min : systemd (Restart=on-failure, illimité) relance
             # alors le daemon complet — aucune impasse n'est définitive.
+            # Tunnel annoncé actif ou non (v5.0.1) : sans boucle, personne
+            # ne le suit ni ne le remontera.
             with self._vpn_lock:
                 vpn_loop_alive = self._vpn_loop_active
             if (self.config.get("auto_reconnect", True)
-                    and not vpn_loop_alive and not self._tunnel_up):
+                    and not vpn_loop_alive):
                 self._inert_ticks += 1
                 if self._inert_ticks == self._INERT_WARN_TICKS:
                     self._log(
@@ -402,6 +406,7 @@ class WatchdogMixin:
                 # Tunnel monté ou non : c'est sans tunnel que le blocage
                 # hors tunnel compte le plus.
                 self._verifier_blocage()
+                self._verifier_dhcp()
                 if self._tunnel_up:
                     self._entretien_routage()
                     # Même rythme (~30s) : revérifie que le DNS n'a pas été
@@ -431,7 +436,7 @@ class WatchdogMixin:
                     and self.config.get("auto_reconnect", True)
                     and not self._conn_restart_pending
                     and not self._reprise_differee()
-                    and time.time() - self._light_restart_at > self._LIGHT_TIMEOUT):
+                    and horloge() - self._light_restart_at > self._LIGHT_TIMEOUT):
                 self._log(f"Watchdog : tunnel toujours absent "
                           f"{self._LIGHT_TIMEOUT} s après la relance "
                           "du VPN — redémarrage complet.", "ERROR")
@@ -452,7 +457,7 @@ class WatchdogMixin:
             # Délai de grâce : trop tôt pour juger un tunnel tout juste monté
             # — et surtout pour conclure qu'il marche.  Seul un canal qui
             # émet sans rien recevoir l'abrège.
-            if (time.time() - self._tunnel_up_time < self._CONN_GRACE
+            if (horloge() - self._tunnel_up_time < self._CONN_GRACE
                     and not self._canal_mort()):
                 continue
 
@@ -485,7 +490,7 @@ class WatchdogMixin:
                             self._reprise_annoncee = self._reprise_pas_avant
                             self._log(
                                 "Watchdog : reprise différée de "
-                                f"{int(self._reprise_pas_avant - time.time())} s "
+                                f"{int(self._reprise_pas_avant - horloge())} s "
                                 f"({self._reprises_sans_succes} sans succès), "
                                 "pour ménager les comptes du fournisseur.", "WARN")
                         self._conn_fail_count = 0
