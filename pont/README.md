@@ -37,7 +37,7 @@ demie).
 ## Le paquet
 
 ```sh
-bash packaging/build-pont.sh     # → dist/katakomba-pont_<version>_amd64.deb
+bash packaging/build-pont.sh     # → dist/katakomba-pont_<version>_{amd64,arm64}.deb
 ```
 
 Il faut podman, pas Rust.  L'image de construction (`conteneur/`) fige

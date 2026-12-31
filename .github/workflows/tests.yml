@@ -14,10 +14,15 @@ concurrency:
   group: tests-${{ github.ref }}
   cancel-in-progress: true
 
+# amd64 et arm64 : les mêmes essais sur de vraies machines des deux genres.
 jobs:
   tests:
-    name: Suite de tests
-    runs-on: ubuntu-24.04
+    name: Suite de tests (${{ matrix.machine }})
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.machine }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -87,8 +92,12 @@ jobs:
   # (--uid-owner) et le pont sous un autre utilisateur ne sont vérifiables
   # qu'ici.
   noyau:
-    name: Vrai noyau
-    runs-on: ubuntu-24.04
+    name: Vrai noyau (${{ matrix.machine }})
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.machine }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -111,8 +120,12 @@ jobs:
   # (packaging/build-pont.sh, job « Paquet .deb ») et c'est lui que le job
   # « Pont livré » éprouve.
   pont:
-    name: Pont compilé
-    runs-on: ubuntu-24.04
+    name: Pont compilé (${{ matrix.machine }})
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.machine }}
     defaults:
       run:
         working-directory: pont
@@ -142,9 +155,13 @@ jobs:
   # 30 s compris), et le vrai tunnel WireGuard à travers lui
   # (tests_noyau/test_wireguard.py).
   pont-livre:
-    name: Pont livré
+    name: Pont livré (${{ matrix.machine }})
     needs: paquet
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.machine }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -159,7 +176,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends wireguard-tools python3-cryptography
-          dpkg-deb -x dist/katakomba-pont_*_amd64.deb "$RUNNER_TEMP/pont"
+          dpkg-deb -x dist/katakomba-pont_*_"$(dpkg --print-architecture)".deb "$RUNNER_TEMP/pont"
           ldd "$RUNNER_TEMP/pont/usr/libexec/katakomba/pont-wg"
 
       - name: Contrat du pont
@@ -197,8 +214,10 @@ jobs:
         run: |
           podman --version
           bash packaging/build-pont.sh
-          dpkg-deb -I dist/katakomba-pont_*_amd64.deb
-          dpkg-deb -c dist/katakomba-pont_*_amd64.deb
+          for a in amd64 arm64; do
+            dpkg-deb -I dist/katakomba-pont_*_"$a".deb
+            dpkg-deb -c dist/katakomba-pont_*_"$a".deb
+          done
 
       # Construction reproductible : un second passage, depuis une autre copie
       # et avec un autre umask, doit donner les mêmes octets.
@@ -221,9 +240,13 @@ jobs:
   # postinst (install.sh en mode paquet), console, passage d'une variante à
   # l'autre et purge.  Le service n'est jamais démarré (aucun fournisseur).
   installation:
-    name: Installation des paquets
+    name: Installation des paquets (${{ matrix.machine }})
     needs: paquet
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.machine }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -283,7 +306,7 @@ jobs:
       # accepte (root jusqu'à /, rien de modifiable par un autre compte).
       - name: katakomba-pont, à côté de Katakomba
         run: |
-          sudo apt-get install -y ./dist/katakomba-pont_*_amd64.deb
+          sudo apt-get install -y ./dist/katakomba-pont_*_"$(dpkg --print-architecture)".deb
           /usr/libexec/katakomba/pont-wg -h | grep -q -- "--emballage"
           test "$(stat -c '%U %a' /usr/libexec/katakomba/pont-wg)" = "root 755"
           (cd /opt/katakomba && python3 -I -c '
@@ -296,7 +319,7 @@ jobs:
           sudo apt-get purge -y katakomba-pont
           test ! -e /usr/libexec/katakomba
           dpkg-query -W -f='${Status}\n' katakomba | grep -q "install ok installed"
-          sudo apt-get install -y ./dist/katakomba-pont_*_amd64.deb
+          sudo apt-get install -y ./dist/katakomba-pont_*_"$(dpkg --print-architecture)".deb
 
       - name: Purge
         run: |

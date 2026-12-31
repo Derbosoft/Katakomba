@@ -2,7 +2,7 @@ Package: katakomba-pont
 Version: @VERSION@
 Section: net
 Priority: optional
-Architecture: amd64
+Architecture: @ARCHITECTURE@
 Maintainer: @MAINTAINER@
 Installed-Size: @TAILLE@
 Depends: @DEPENDANCES@

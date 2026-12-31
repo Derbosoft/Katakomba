@@ -1671,8 +1671,8 @@ class PaquetPontTest(unittest.TestCase):
         canal = re.search(r'(?m)^channel = "(.+)"$',
                           (ROOT / "pont/rust-toolchain.toml").read_text()).group(1)
         self.assertIn(f"RUST={canal}\n", self.PREPARER)
-        for composant in ("rustc", "rust-std", "cargo"):
-            self.assertRegex(self.PREPARER, rf"\[{composant}\]=[0-9a-f]{{64}}\n")
+        for composant in ("rustc-$HOTE", "rust-std-$HOTE", "cargo-$HOTE", "rust-std-$ARM"):
+            self.assertRegex(self.PREPARER, rf"\[{re.escape(composant)}\]=[0-9a-f]{{64}}\n")
         self.assertIn('sha256sum -c --strict', self.PREPARER)
 
     def test_tout_est_fige(self):
@@ -1709,7 +1709,9 @@ class PaquetPontTest(unittest.TestCase):
 
     def test_controle(self):
         self.assertIn("Package: katakomba-pont", self.CONTROL)
-        self.assertIn("Architecture: amd64", self.CONTROL)
+        self.assertIn("Architecture: @ARCHITECTURE@", self.CONTROL)
+        for a, cible in (("amd64", "x86_64"), ("arm64", "aarch64")):
+            self.assertIn(f"emballer {a} {cible}-unknown-linux-gnu ", self.CONSTRUIRE)
         self.assertIn("Depends: @DEPENDANCES@", self.CONTROL)
         # Facultatif : le daemon revient à pont_wg.py sans lui.
         for champ in ("Conflicts:", "Replaces:", "Pre-Depends:"):

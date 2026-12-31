@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Construit le paquet du pont compilé, dans un conteneur figé :
+# Construit les paquets du pont compilé, dans un conteneur figé :
 #
 #     bash packaging/build-pont.sh
 #     → dist/katakomba-pont_<version>_amd64.deb
+#     → dist/katakomba-pont_<version>_arm64.deb   (Raspberry Pi 4 et 5…)
 #
 # Il faut podman (sudo apt install podman) ; pas de Rust sur le poste, pas
 # de droits root.  Deux temps :
@@ -14,6 +15,7 @@
 #  2. compilation et paquet dans cette image, SANS réseau (--network=none),
 #     dépôt en lecture seule.
 #
+# Les deux architectures sortent du même conteneur amd64, sans émulation.
 # Reproductible : le même commit donne, ici comme en CI, le même .deb à
 # l'octet près.  Les versions publiées sont construites par la CI
 # (.github/workflows/publication.yml) ; chacun peut les reconstruire et
@@ -33,7 +35,7 @@ if ! command -v podman >/dev/null; then
     exit 1
 fi
 if [ "$(uname -m)" != x86_64 ]; then
-    echo "Pont compilé : amd64 seulement pour l'instant (machine : $(uname -m))." >&2
+    echo "Le pont se compile sur un PC amd64, pour arm64 aussi (machine : $(uname -m))." >&2
     exit 1
 fi
 
@@ -62,4 +64,4 @@ podman run --rm --platform linux/amd64 --pull=never --network=none \
     -e VERSION -e MAINTAINER -e SOURCE_DATE_EPOCH \
     -v "$RACINE:/src:ro" -v "$RACINE/dist:/sortie" \
     "$IMAGE" bash /src/pont/conteneur/construire.sh
-echo "Pont compilé     : sudo apt install ./dist/katakomba-pont_${VERSION}_amd64.deb"
+echo "Pont compilé     : sudo apt install ./dist/katakomba-pont_${VERSION}_amd64.deb   (ou _arm64)"
