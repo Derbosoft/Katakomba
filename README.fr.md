@@ -1,11 +1,11 @@
 <p align="center"><img src="assets/katakomba-banniere.png" alt="Katakomba — Svb terra liberi" width="720"></p>
 
-# Katakomba — v5.0.1
+# Katakomba — v5.1.0
 
 ![Python](https://img.shields.io/badge/Python-3.8+-blue?logo=python)
 ![Platform](https://img.shields.io/badge/Platform-Ubuntu%20%7C%20Debian-orange?logo=linux)
 [![License](https://img.shields.io/badge/License-GPL--3.0-blue)](LICENSE)
-![Version](https://img.shields.io/badge/Version-5.0.1-blue)
+![Version](https://img.shields.io/badge/Version-5.1.0-blue)
 [![Tests](https://github.com/Derbosoft/Katakomba/actions/workflows/tests.yml/badge.svg)](https://github.com/Derbosoft/Katakomba/actions/workflows/tests.yml)
 [![Download](https://img.shields.io/github/v/release/Derbosoft/Katakomba?label=Download%20.deb&logo=debian)](https://github.com/Derbosoft/Katakomba/releases/latest)
 ![Systemd](https://img.shields.io/badge/Systemd-service-lightgrey?logo=linux)
@@ -108,26 +108,30 @@ Le GUI et le daemon sont **entièrement découplés** : le GUI écrit uniquement
 
 ### Par paquet `.deb` (recommandé)
 
-Téléchargez `katakomba_<version>_all.deb` depuis la **[dernière version publiée](https://github.com/Derbosoft/Katakomba/releases/latest)**, puis :
+Téléchargez deux fichiers depuis la **[dernière version publiée](https://github.com/Derbosoft/Katakomba/releases/latest)** : `katakomba_<version>_all.deb`, et le pont WireGuard compilé pour votre processeur, `katakomba-pont_<version>_amd64.deb` (PC) ou `katakomba-pont_<version>_arm64.deb` (ARM 64 bits ; `dpkg --print-architecture` donne le vôtre). Puis :
 
 ```bash
-sudo apt install ./katakomba_<version>_all.deb
+sudo apt install ./katakomba_<version>_all.deb ./katakomba-pont_<version>_amd64.deb   # ou _arm64.deb
 ```
+
+Le pont compilé est recommandé, pas obligatoire : sans lui, Katakomba se sert de son pont en Python (voir *Pont compilé*). `apt` ne le télécharge pas de lui-même, faute de dépôt : si vous n'installez que le premier fichier, il se contente de citer `katakomba-pont` parmi les paquets recommandés.
 
 `apt` installe les dépendances et configure tout. Ouvrez ensuite « Katakomba » dans le menu des applications : l'assistant prend le relais (voir *Premiers pas*). Les administrateurs de la machine (groupe `sudo`) reçoivent l'accès à l'interface. Pour un autre compte : `sudo katakomba autoriser <utilisateur>`. Pour qu'un compte (une supervision, un tableau de bord) puisse seulement *lire* l'état, sans aucun droit sur la configuration : `sudo katakomba autoriser <utilisateur> --statut` (v3.12.0).
 
 > **Juste après l'installation**, fermez puis rouvrez votre session : elle a été ouverte avant que votre compte reçoive l'accès. L'interface le signale si besoin. Sur les distributions qui fournissent `sg` (Debian notamment), `katakomba gui` s'en charge sans reconnexion.
 
-Pour un serveur ou une machine sans écran, prenez plutôt `katakomba-headless_<version>_all.deb` : voir [Serveur sans écran](#serveur-sans-écran). Sur amd64, le paquet facultatif `katakomba-pont_<version>_amd64.deb` ajoute le pont WireGuard compilé : voir *Pont compilé*.
+Pour un serveur ou une machine sans écran, prenez plutôt `katakomba-headless_<version>_all.deb` : voir [Serveur sans écran](#serveur-sans-écran).
 
 **Construire les paquets** depuis les sources, sans root :
 ```bash
 bash packaging/build-deb.sh          # → dist/katakomba_<version>_all.deb
                                      #   dist/katakomba-headless_<version>_all.deb
                                      #   dist/katakomba-image_<version>_all.deb
-bash packaging/build-pont.sh         # → dist/katakomba-pont_<version>_amd64.deb (il faut podman)
+bash packaging/build-pont.sh         # → dist/katakomba-pont_<version>_amd64.deb
+                                     #   dist/katakomba-pont_<version>_arm64.deb
+                                     #   (sur un PC amd64, avec podman)
 ```
-Les deux viennent du même code. `katakomba-headless` laisse de côté l'interface (GTK, lanceur, fiche AppStream, icône, polkit) ; du dossier `gui/`, il ne garde que `modele.py`, dont se servent les commandes de configuration. Les deux paquets se remplacent l'un l'autre (`Conflicts`/`Replaces`) : installer l'un retire l'autre et garde vos réglages. Le troisième, `katakomba-image` *(v4.16.0)*, est indépendant des deux : il fabrique des images de VM, sans exiger ni retirer Katakomba (voir [Image de VM toute prête](#passerelle-machine-virtuelle)). Le quatrième, `katakomba-pont` *(v5.0, amd64)*, est le pont WireGuard compilé (voir *Pont compilé*) : il est construit dans un conteneur figé (`ubuntu:24.04` par empreinte, paquets d'Ubuntu à une date fixe, Rust et crates par empreintes), compilé sans réseau ; il ne faut donc pas Rust sur la machine, seulement `podman`.
+Les deux viennent du même code. `katakomba-headless` laisse de côté l'interface (GTK, lanceur, fiche AppStream, icône, polkit) ; du dossier `gui/`, il ne garde que `modele.py`, dont se servent les commandes de configuration. Les deux paquets se remplacent l'un l'autre (`Conflicts`/`Replaces`) : installer l'un retire l'autre et garde vos réglages. Le troisième, `katakomba-image` *(v4.16.0)*, est indépendant des deux : il fabrique des images de VM, sans exiger ni retirer Katakomba (voir [Image de VM toute prête](#passerelle-machine-virtuelle)). Le quatrième, `katakomba-pont` *(v5.0 ; arm64 depuis la v5.1)*, est le pont WireGuard compilé (voir *Pont compilé*) : il est construit dans un conteneur figé (`ubuntu:24.04` par empreinte, paquets d'Ubuntu à une date fixe, Rust et crates par empreintes), compilé sans réseau ; il ne faut donc pas Rust sur la machine, seulement `podman`.
 Le champ `Maintainer` est un pseudonyme fixe, jamais repris de l'auteur du commit courant (`DEB_MAINTAINER` le remplace au besoin). Il est visible de quiconque inspecte le paquet.
 
 Le paquet réutilise `install.sh` en « mode paquet » (`KATAKOMBA_PAQUET=1`, appelé par le `postinst`). Il n'existe donc qu'une seule procédure d'installation, et les deux voies configurent le système à l'identique.
@@ -249,7 +253,7 @@ L'ancien service est arrêté en premier : son nettoyage retire ses règles ipta
 ### Installer
 
 ```bash
-sudo apt install ./katakomba-headless_<version>_all.deb
+sudo apt install ./katakomba-headless_<version>_all.deb ./katakomba-pont_<version>_amd64.deb   # ou _arm64.deb
 # ou, depuis les sources :
 sudo bash install.sh --sans-interface
 ```
@@ -312,7 +316,7 @@ Le daemon marque désormais les connexions entrantes et renvoie leurs réponses 
 ```bash
 sudo bash install.sh --sans-interface --passerelle
 # par le paquet :
-sudo KATAKOMBA_PASSERELLE=1 apt install ./katakomba-headless_<version>_all.deb
+sudo KATAKOMBA_PASSERELLE=1 apt install ./katakomba-headless_<version>_all.deb ./katakomba-pont_<version>_amd64.deb   # ou _arm64.deb
 ```
 
 `--passerelle` (retenu d'une mise à jour à l'autre, `--sans-passerelle` pour y renoncer) : ni DNS split, ni hook de veille, ni systemd-resolved requis. Les clients du partage reçoivent le DNS du VPN par la passerelle (`KATAKOMBA_LAN_DNS`), sans lui. Si resolved est tout de même actif, le DNS du VPN lui est appliqué ; sinon, la résolution de la passerelle elle-même n'est pas gérée. `katakomba doctor` en tient compte et vérifie le partage LAN.
@@ -398,14 +402,14 @@ interface WireGuard (noyau, tun-katakomba) ──UDP──► pont, 127.0.0.1:51
 
 Rien de ce qui entoure WireGuard n'est chiffré ni vérifié par le pont : ce n'est qu'un moyen de passer. L'authentification et le chiffrement, c'est WireGuard qui les assure, de bout en bout.
 
-**Pont compilé** *(v5.0.0)* : le paquet facultatif `katakomba-pont` (amd64) installe le même pont écrit en Rust (`/usr/libexec/katakomba/pont-wg`), qui prend la place de `pont_wg.py` :
+**Pont compilé** *(v5.0.0 ; arm64 depuis la v5.1.0)* : le paquet `katakomba-pont` (amd64 et arm64), recommandé mais facultatif, installe le même pont écrit en Rust (`/usr/libexec/katakomba/pont-wg`), qui prend la place de `pont_wg.py`. Pour l'ajouter à une installation existante :
 
 ```bash
-sudo apt install ./katakomba-pont_<version>_amd64.deb
+sudo apt install ./katakomba-pont_<version>_amd64.deb   # ou _arm64.deb
 sudo systemctl restart katakomba        # le pont est choisi à son lancement
 ```
 
-Sur un banc sans Tor, il a consommé environ deux fois moins de CPU par Go et 3 à 5 fois moins de mémoire ([BENCHMARKS.fr.md](BENCHMARKS.fr.md#pont-compilé-v500)) ; à travers Tor, le débit reste celui de Tor. Il tient le même contrat, vérifié par la même série d'essais (`tests/test_pont_contrat.py`), que la CI passe au binaire même du paquet, avec un vrai tunnel WireGuard à travers lui. Le daemon ne le lance que si le fichier et ses dossiers appartiennent à root et ne sont modifiables que par lui. Un pont compilé refusé, muet au démarrage ou arrêté de lui-même (erreur, plantage) cède la place à `pont_wg.py`, jusqu'à sa mise à jour ou au redémarrage du service : il ne coûte jamais le tunnel. Un arrêt demandé par le service lui-même, par exemple pour tirer un nouveau circuit Tor, ne compte pas. `katakomba doctor` indique quel pont porte le tunnel, et pourquoi ce n'est pas le pont compilé quand il est installé. Pour revenir à `pont_wg.py` : `sudo apt remove katakomba-pont`, puis redémarrer le service.
+Sur un banc sans Tor, il a consommé environ deux fois moins de CPU par Go et 3 à 5 fois moins de mémoire ([BENCHMARKS.fr.md](BENCHMARKS.fr.md#pont-compilé-v500)) ; à travers Tor, le débit reste celui de Tor. Il tient le même contrat, vérifié par la même série d'essais (`tests/test_pont_contrat.py`), que la CI passe au binaire même du paquet, avec un vrai tunnel WireGuard à travers lui, sur de vraies machines amd64 et arm64. Il n'a pas encore été essayé sur un Raspberry Pi. Le daemon ne le lance que si le fichier et ses dossiers appartiennent à root et ne sont modifiables que par lui. Un pont compilé refusé, muet au démarrage ou arrêté de lui-même (erreur, plantage) cède la place à `pont_wg.py`, jusqu'à sa mise à jour ou au redémarrage du service : il ne coûte jamais le tunnel. Un arrêt demandé par le service lui-même, par exemple pour tirer un nouveau circuit Tor, ne compte pas. `katakomba doctor` indique quel pont porte le tunnel, et pourquoi ce n'est pas le pont compilé quand il est installé. Pour revenir à `pont_wg.py` : `sudo apt remove katakomba-pont`, puis redémarrer le service.
 
 ### Fournisseurs et emballages
 

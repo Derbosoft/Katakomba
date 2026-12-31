@@ -1,11 +1,11 @@
 <p align="center"><img src="assets/katakomba-banniere.png" alt="Katakomba — Svb terra liberi" width="720"></p>
 
-# Katakomba — v5.0.1
+# Katakomba — v5.1.0
 
 ![Python](https://img.shields.io/badge/Python-3.8+-blue?logo=python)
 ![Platform](https://img.shields.io/badge/Platform-Ubuntu%20%7C%20Debian-orange?logo=linux)
 [![License](https://img.shields.io/badge/License-GPL--3.0-blue)](LICENSE)
-![Version](https://img.shields.io/badge/Version-5.0.1-blue)
+![Version](https://img.shields.io/badge/Version-5.1.0-blue)
 [![Tests](https://github.com/Derbosoft/Katakomba/actions/workflows/tests.yml/badge.svg)](https://github.com/Derbosoft/Katakomba/actions/workflows/tests.yml)
 [![Download](https://img.shields.io/github/v/release/Derbosoft/Katakomba?label=Download%20.deb&logo=debian)](https://github.com/Derbosoft/Katakomba/releases/latest)
 ![Systemd](https://img.shields.io/badge/Systemd-service-lightgrey?logo=linux)
@@ -108,26 +108,30 @@ The GUI and the daemon are **fully decoupled**: the GUI only writes config files
 
 ### `.deb` package (recommended)
 
-Download `katakomba_<version>_all.deb` from the **[latest release](https://github.com/Derbosoft/Katakomba/releases/latest)**, then:
+Download two files from the **[latest release](https://github.com/Derbosoft/Katakomba/releases/latest)**: `katakomba_<version>_all.deb`, and the compiled WireGuard bridge for your processor, `katakomba-pont_<version>_amd64.deb` (PC) or `katakomba-pont_<version>_arm64.deb` (64-bit ARM; `dpkg --print-architecture` shows yours). Then:
 
 ```bash
-sudo apt install ./katakomba_<version>_all.deb
+sudo apt install ./katakomba_<version>_all.deb ./katakomba-pont_<version>_amd64.deb   # or _arm64.deb
 ```
+
+The compiled bridge is recommended, not required: without it, Katakomba uses its Python bridge (see *Compiled bridge*). `apt` does not download it by itself, as there is no repository: if you install only the first file, it just lists `katakomba-pont` among the recommended packages.
 
 `apt` installs the dependencies and configures everything. Then open "Katakomba" from the applications menu: the wizard takes over (see *Getting Started*). The machine's administrators (`sudo` group) get access to the interface. For another account: `sudo katakomba autoriser <user>`. To let an account (a monitoring tool, a dashboard) only *read* the status, without any right on the configuration: `sudo katakomba autoriser <user> --statut` (v3.12.0).
 
 > **Right after installing**, log out and back in: your session was opened before your account got access. The interface tells you when needed. On distributions that ship `sg` (Debian notably), `katakomba gui` handles it without logging out.
 
-For a server or a machine without a screen, use `katakomba-headless_<version>_all.deb` instead: see [Server Without a Screen](#server-without-a-screen). On amd64, the optional `katakomba-pont_<version>_amd64.deb` adds the compiled WireGuard bridge: see *Compiled bridge*.
+For a server or a machine without a screen, use `katakomba-headless_<version>_all.deb` instead: see [Server Without a Screen](#server-without-a-screen).
 
 **Build the packages** from source, no root needed:
 ```bash
 bash packaging/build-deb.sh          # → dist/katakomba_<version>_all.deb
                                      #   dist/katakomba-headless_<version>_all.deb
                                      #   dist/katakomba-image_<version>_all.deb
-bash packaging/build-pont.sh         # → dist/katakomba-pont_<version>_amd64.deb (needs podman)
+bash packaging/build-pont.sh         # → dist/katakomba-pont_<version>_amd64.deb
+                                     #   dist/katakomba-pont_<version>_arm64.deb
+                                     #   (on an amd64 PC, with podman)
 ```
-Both come from the same code. `katakomba-headless` leaves out the interface (GTK, launcher, AppStream metadata, icon, polkit); from `gui/` it keeps only `modele.py`, which the console commands use. The two packages replace each other (`Conflicts`/`Replaces`): installing one removes the other and keeps your settings. The third, `katakomba-image` *(v4.16.0)*, is independent of both: it builds VM images and neither requires nor removes Katakomba (see [Ready-made VM image](#gateway-virtual-machine)). The fourth, `katakomba-pont` *(v5.0, amd64)*, is the compiled WireGuard bridge (see *Compiled bridge*): it is built in a pinned container (`ubuntu:24.04` by digest, Ubuntu packages from a fixed date, Rust and crates by checksum), compiled without network access, so no Rust is needed on the machine, only `podman`.
+Both come from the same code. `katakomba-headless` leaves out the interface (GTK, launcher, AppStream metadata, icon, polkit); from `gui/` it keeps only `modele.py`, which the console commands use. The two packages replace each other (`Conflicts`/`Replaces`): installing one removes the other and keeps your settings. The third, `katakomba-image` *(v4.16.0)*, is independent of both: it builds VM images and neither requires nor removes Katakomba (see [Ready-made VM image](#gateway-virtual-machine)). The fourth, `katakomba-pont` *(v5.0; arm64 since v5.1)*, is the compiled WireGuard bridge (see *Compiled bridge*): it is built in a pinned container (`ubuntu:24.04` by digest, Ubuntu packages from a fixed date, Rust and crates by checksum), compiled without network access, so no Rust is needed on the machine, only `podman`.
 The `Maintainer` field is a fixed pseudonym, never taken from the author of the current commit (`DEB_MAINTAINER` replaces it if needed). It is visible to anyone inspecting the package.
 
 The package reuses `install.sh` in "package mode" (`KATAKOMBA_PAQUET=1`, called by `postinst`). There is therefore a single installation procedure, and both paths configure the system identically.
@@ -249,7 +253,7 @@ The old service is stopped first: its cleanup removes its iptables rules, split 
 ### Install
 
 ```bash
-sudo apt install ./katakomba-headless_<version>_all.deb
+sudo apt install ./katakomba-headless_<version>_all.deb ./katakomba-pont_<version>_amd64.deb   # or _arm64.deb
 # or, from source:
 sudo bash install.sh --sans-interface
 ```
@@ -312,7 +316,7 @@ The daemon now marks incoming connections and sends their replies back through t
 ```bash
 sudo bash install.sh --sans-interface --passerelle
 # with the package:
-sudo KATAKOMBA_PASSERELLE=1 apt install ./katakomba-headless_<version>_all.deb
+sudo KATAKOMBA_PASSERELLE=1 apt install ./katakomba-headless_<version>_all.deb ./katakomba-pont_<version>_amd64.deb   # or _arm64.deb
 ```
 
 `--passerelle` (kept across updates, `--sans-passerelle` to drop it): no split DNS, no sleep hook, no systemd-resolved required. LAN sharing clients get the VPN's DNS through the gateway (`KATAKOMBA_LAN_DNS`), without it. If resolved is active anyway, the VPN's DNS is applied to it; otherwise the gateway's own name resolution is not managed. `katakomba doctor` takes this into account and checks LAN sharing.
@@ -398,14 +402,14 @@ WireGuard interface (kernel, tun-katakomba) ──UDP──► bridge, 127.0.0.1
 
 Nothing around WireGuard is encrypted or verified by the bridge: it is only a way through. Authentication and encryption are WireGuard's job, end to end.
 
-**Compiled bridge** *(v5.0.0)*: the optional `katakomba-pont` package (amd64) installs the same bridge written in Rust (`/usr/libexec/katakomba/pont-wg`), which takes the place of `pont_wg.py`:
+**Compiled bridge** *(v5.0.0; arm64 since v5.1.0)*: the `katakomba-pont` package (amd64 and arm64), recommended but optional, installs the same bridge written in Rust (`/usr/libexec/katakomba/pont-wg`), which takes the place of `pont_wg.py`. To add it to an existing installation:
 
 ```bash
-sudo apt install ./katakomba-pont_<version>_amd64.deb
+sudo apt install ./katakomba-pont_<version>_amd64.deb   # or _arm64.deb
 sudo systemctl restart katakomba        # the bridge is chosen when it starts
 ```
 
-In a benchmark without Tor, it used about half the CPU per gigabyte and 3 to 5 times less memory ([BENCHMARKS.md](BENCHMARKS.md#compiled-bridge-v500)); through Tor, throughput stays Tor's. It keeps the same contract, checked by the same test suite (`tests/test_pont_contrat.py`), run by the CI against the very binary of the package, along with a real WireGuard tunnel through it. The daemon only starts it if the file and its folders belong to root and only root can modify them. A compiled bridge that is refused, silent at startup or stops on its own (error, crash) gives way to `pont_wg.py` until it is updated or the service restarts: it never costs the tunnel. A stop requested by the service itself, for instance to draw a new Tor circuit, does not count. `katakomba doctor` shows which bridge carries the tunnel, and why it is not the compiled one when that one is installed. To go back to `pont_wg.py`: `sudo apt remove katakomba-pont`, then restart the service.
+In a benchmark without Tor, it used about half the CPU per gigabyte and 3 to 5 times less memory ([BENCHMARKS.md](BENCHMARKS.md#compiled-bridge-v500)); through Tor, throughput stays Tor's. It keeps the same contract, checked by the same test suite (`tests/test_pont_contrat.py`), run by the CI against the very binary of the package, along with a real WireGuard tunnel through it, on real amd64 and arm64 machines. It has not been tried on a Raspberry Pi yet. The daemon only starts it if the file and its folders belong to root and only root can modify them. A compiled bridge that is refused, silent at startup or stops on its own (error, crash) gives way to `pont_wg.py` until it is updated or the service restarts: it never costs the tunnel. A stop requested by the service itself, for instance to draw a new Tor circuit, does not count. `katakomba doctor` shows which bridge carries the tunnel, and why it is not the compiled one when that one is installed. To go back to `pont_wg.py`: `sudo apt remove katakomba-pont`, then restart the service.
 
 ### Providers and wrappings
 

@@ -47,7 +47,7 @@ par empreintes.  Compilation et paquet s'y font sans réseau.  Le même
 commit donne le même `.deb` à l'octet près, ici comme en CI.
 
 Mettre à jour Rust : `rust-toolchain.toml` et, dans `conteneur/preparer.sh`,
-la version et les trois empreintes (relevées après vérification de la
+la version et les quatre empreintes (relevées après vérification de la
 signature de Rust).  Base et instantané d'Ubuntu se mettent à jour ensemble
 (`Dockerfile`, `INSTANTANE`).  Les crates : Dependabot.
 

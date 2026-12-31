@@ -328,3 +328,18 @@ jobs:
           test ! -e /etc/katakomba
           test ! -e /opt/katakomba
           test ! -e /etc/systemd/system/katakomba.service
+
+      # Les commandes du README : les deux fichiers en une fois, sur une
+      # machine où rien n'est installé.
+      - name: Katakomba et son pont en une commande
+        run: |
+          ARCHI="$(dpkg --print-architecture)"
+          for variante in katakomba katakomba-headless; do
+            test "$(dpkg-deb -f ./dist/${variante}_*_all.deb Recommends)" = katakomba-pont
+            sudo apt-get install -y ./dist/${variante}_*_all.deb ./dist/katakomba-pont_*_"$ARCHI".deb
+            dpkg-query -W -f='${Status}\n' "$variante" katakomba-pont | grep -c "install ok installed" | grep -qx 2
+            systemctl is-enabled katakomba
+            /usr/libexec/katakomba/pont-wg -h | grep -q -- "--emballage"
+            sudo apt-get purge -y katakomba-pont "$variante"
+            test ! -e /opt/katakomba
+          done

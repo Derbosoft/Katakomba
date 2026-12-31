@@ -1,6 +1,6 @@
 from pathlib import Path
 
-VERSION       = "5.0.1"
+VERSION       = "5.1.0"
 SCRIPT_DIR    = Path(__file__).resolve().parent
 PROVIDERS_DIR = SCRIPT_DIR / "providers"
 CONFIG_DIR    = Path("/etc/katakomba")

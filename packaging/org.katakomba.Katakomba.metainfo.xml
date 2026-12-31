@@ -95,6 +95,12 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="5.1.0" date="2026-12-31">
+      <description>
+        <p>The compiled WireGuard bridge, katakomba-pont, is now also available for 64-bit ARM (arm64), such as a Raspberry Pi 4 or 5 with a 64-bit system; it has not been tried on a Raspberry Pi yet. The test suite, a real WireGuard tunnel through the bridge and the installation of the packages now run on real machines of both architectures.</p>
+        <p>The katakomba and katakomba-headless packages now recommend katakomba-pont. It stays optional: without it, the Python bridge is used, as before.</p>
+      </description>
+    </release>
     <release version="5.0.1" date="2026-12-22">
       <description>
         <p>Sturdiness fixes from a full audit. An unexpected error in the connection loop no longer leaves the service stuck with a tunnel reported as up: the tunnel is taken down and the connection restarted. A non UTF-8 character sent by an OpenVPN server no longer ends the session while leaving OpenVPN running. Changing the computer's clock no longer delays checks and retries, nor makes a healthy WireGuard tunnel look dead.</p>

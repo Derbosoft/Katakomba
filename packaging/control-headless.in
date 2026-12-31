@@ -6,6 +6,7 @@ Architecture: all
 Maintainer: @MAINTAINER@
 Installed-Size: @TAILLE@
 Depends: python3 (>= 3.9), tor, openvpn (>= 2.5), wireguard-tools, python3-cryptography, curl, iproute2, iptables, procps, systemd-resolved | systemd (<< 252)
+Recommends: katakomba-pont
 Suggests: dnsmasq
 Conflicts: tor-vpn-manager, katakomba
 Replaces: tor-vpn-manager, katakomba

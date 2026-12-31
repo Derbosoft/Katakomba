@@ -1725,6 +1725,21 @@ class PaquetPontTest(unittest.TestCase):
         self.assertIn("dpkg-shlibdeps", self.CONSTRUIRE)
         self.assertIn('-e "s|@DEPENDANCES@|$DEPENDANCES|"', self.CONSTRUIRE)
 
+    def test_recommande_jamais_exige(self):
+        """v5.1.0 : recommandé par les deux variantes, exigé par aucune (le
+        pont en Python reste le secours, et il n'y a pas de dépôt apt)."""
+        for modele in ("control.in", "control-headless.in"):
+            lignes = (PAQ / modele).read_text().splitlines()
+            self.assertIn("Recommends: katakomba-pont", lignes, modele)
+            depends = next(l for l in lignes if l.startswith("Depends:"))
+            self.assertNotIn("katakomba-pont", depends, modele)
+        # Donc les deux fichiers dans la commande des README.
+        for readme in ("README.md", "README.fr.md"):
+            texte = (ROOT / readme).read_text()
+            for paquet in ("katakomba", "katakomba-headless"):
+                self.assertIn(f"apt install ./{paquet}_<version>_all.deb "
+                              "./katakomba-pont_<version>_amd64.deb", texte)
+
     def test_licences_des_crates_livrees(self):
         self.assertIn("-e normal,no-proc-macro", self.CONSTRUIRE)
         self.assertIn('Aucun texte de licence dans la crate', self.CONSTRUIRE)
