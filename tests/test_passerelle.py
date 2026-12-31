@@ -27,7 +27,7 @@ LAN = {"lan_auto": True, "lan_iface": "ens19", "lan_gateway": "10.0.0.1",
 
 
 def _marquer(chemin, present: bool):
-    chemin.parent.mkdir(parents=True, exist_ok=True)
+    chemin.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
     if present:
         chemin.write_text("")
     else:

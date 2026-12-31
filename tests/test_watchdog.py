@@ -627,7 +627,7 @@ class ReprisesConserveesTest(unittest.TestCase):
 
     def test_ancienne_panne_ignoree(self):
         import json
-        m_watchdog.REPRISES_FILE.parent.mkdir(parents=True, exist_ok=True)
+        m_watchdog.REPRISES_FILE.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
         m_watchdog.REPRISES_FILE.write_text(json.dumps(
             {"n": 4, "pas_avant": time.time() - 3000, "le": time.time() - 3600}))
         d = FakeDaemon()
@@ -635,7 +635,7 @@ class ReprisesConserveesTest(unittest.TestCase):
         self.assertEqual(d._reprises_sans_succes, 0)
 
     def test_fichier_illisible_ou_absurde(self):
-        m_watchdog.REPRISES_FILE.parent.mkdir(parents=True, exist_ok=True)
+        m_watchdog.REPRISES_FILE.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
         for contenu in ("", "{", '{"n": "x"}', '[1, 2]',
                         '{"n": -1, "pas_avant": 0, "le": %f}' % time.time(),
                         '{"n": 2, "pas_avant": 1e18, "le": %f}' % time.time()):
